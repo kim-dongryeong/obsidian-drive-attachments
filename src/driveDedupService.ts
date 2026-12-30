@@ -93,6 +93,33 @@ export class DriveDedupService {
     this.assetNotePathsByMd5.set(normalizeMd5(md5), path);
   }
 
+  // True when the Drive file still exists and is not in Drive's trash. The vault-asset-note dedup
+  // layer matches on frontmatter alone, which outlives the Drive file it points to — a caller that
+  // DESTROYS the local copy on a dedup hit (the migrate command) must confirm the hit is alive first,
+  // or it would trash the last live copy while linking a dead id. Errors (network, 5xx) return false:
+  // for that caller, "couldn't confirm" must mean "upload a fresh copy", never "trust the stale note".
+  async isDriveItemLive(driveId: string): Promise<boolean> {
+    try {
+      const accessToken = await this.auth.getAccessToken();
+      const url = new URL(`${DRIVE_FILES_URL}/${encodeURIComponent(driveId)}`);
+      url.searchParams.set("fields", "id,trashed");
+      url.searchParams.set("supportsAllDrives", "true");
+      const response = await requestUrl({
+        url: url.toString(),
+        headers: { Authorization: `Bearer ${accessToken}` },
+        throw: false,
+      });
+      if (response.status < 200 || response.status >= 300) {
+        return false;
+      }
+      const parsed = JSON.parse(response.text) as { trashed?: unknown };
+      return parsed.trashed !== true;
+    } catch (error) {
+      console.warn("[Drive Attachments] Could not confirm a dedup hit is still live in Drive.", error);
+      return false;
+    }
+  }
+
   private findVaultAssetNoteByMd5(input: DriveDedupLookupInput): DriveDedupHit | null {
     const normalizedMd5 = normalizeMd5(input.md5);
     const cached = this.getRememberedAssetNote(normalizedMd5);
@@ -111,7 +138,11 @@ export class DriveDedupService {
             size: getDriveSizeFromFrontmatter(frontmatter),
           });
         }
-      } else {
+      } else if (frontmatter !== undefined) {
+        // drive_md5 present but different → the note's content drifted; drop the stale entry.
+        // An UNDEFINED frontmatter means metadataCache simply hasn't indexed the (often just-created)
+        // note yet — deleting the fresh seed here would re-open the quick-re-drop duplicate window
+        // the seed exists for, so keep it and let the full scan below (or a later call) decide.
         this.assetNotePathsByMd5.delete(normalizedMd5);
       }
     }

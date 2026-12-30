@@ -4,7 +4,9 @@ import { DRIVE_FOLDER_MIME_TYPE, DrivePickerItem } from "./driveTypes";
 
 const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files";
 const DRIVE_MULTIPART_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files";
-const DRIVE_UPLOAD_FIELDS = "id,name,mimeType,webViewLink";
+// md5Checksum is requested so callers can verify Drive stored exactly the bytes they hashed locally
+// BEFORE acting on the upload (the migrate command deletes the local original only after this check).
+const DRIVE_UPLOAD_FIELDS = "id,name,mimeType,webViewLink,md5Checksum";
 const DRIVE_CREATE_FOLDER_FIELDS = "id";
 const MULTIPART_UPLOAD_LIMIT_BYTES = 5 * 1024 * 1024;
 const RESUMABLE_UPLOAD_CHUNK_BYTES = 5 * 1024 * 1024;
@@ -56,6 +58,10 @@ export interface DriveUploadInput {
 export interface DriveUploadResult {
   item: DrivePickerItem;
   usedRootFallback: boolean;
+  // The md5 Drive computed for the stored bytes, when Drive reported one (binary content in My
+  // Drive/shared drives does; Google-native conversions don't). Callers that destroy the local copy
+  // must compare it to their locally computed hash first.
+  md5Checksum: string | null;
 }
 
 export class DriveUploadService {
@@ -71,10 +77,12 @@ export class DriveUploadService {
     // — surface the mapped error from parseUploadedDriveItem instead.
     if (input.allowRootFallback !== false && input.parentFolderId && isFolderPermissionDenied(firstAttempt)) {
       const fallbackAttempt = await this.uploadBySize({ ...input, parentFolderId: undefined }, accessToken);
-      return { item: parseUploadedDriveItem(fallbackAttempt), usedRootFallback: true };
+      const fallbackParsed = parseUploadedDriveItem(fallbackAttempt);
+      return { item: fallbackParsed, usedRootFallback: true, md5Checksum: readUploadedMd5(fallbackParsed) };
     }
 
-    return { item: parseUploadedDriveItem(firstAttempt), usedRootFallback: false };
+    const parsed = parseUploadedDriveItem(firstAttempt);
+    return { item: parsed, usedRootFallback: false, md5Checksum: readUploadedMd5(parsed) };
   }
 
   async createFolder(name: string, parentFolderId?: string): Promise<string> {
@@ -332,6 +340,12 @@ function isUploadedDriveItem(value: unknown): value is DrivePickerItem {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
+}
+
+// The upload response is parsed as a DrivePickerItem; the md5Checksum rides along untyped.
+function readUploadedMd5(parsed: DrivePickerItem): string | null {
+  const md5 = (parsed as { md5Checksum?: unknown }).md5Checksum;
+  return isNonEmptyString(md5) ? md5 : null;
 }
 
 function getHeaderValue(headers: Record<string, string>, name: string): string | null {

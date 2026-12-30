@@ -323,6 +323,14 @@ export class DropController {
           source,
           parentFolderId,
         });
+        if (result.md5Checksum && result.md5Checksum.toLowerCase() !== md5.toLowerCase()) {
+          // The local file stays in place on a drop, so this is a warning, not a rollback — but the
+          // user should know the Drive copy does not hold the bytes they dropped.
+          new Notice(
+            `⚠️ Drive reported a different checksum for ${result.item.name} than the dropped file — the Drive copy may be corrupt. Keep your original and re-try the upload.`,
+            10000,
+          );
+        }
         const markdown = await this.formatUploadedItem(result.item, sourceFile);
         this.seedDedupFromInsertedAssetNote(md5, result.item.id);
 
@@ -448,7 +456,16 @@ function extractLocalFiles(dataTransfer: DataTransfer | null): File[] {
   if (!dataTransfer) {
     return [];
   }
-  return Array.from(dataTransfer.files);
+  // A dropped DIRECTORY also appears in `files`, as a zero-size unreadable File — uploading it makes
+  // a bogus 0-byte Drive file whose empty-content md5 can even dedup-match a real empty file. Filter
+  // directories out via the items API (synchronous, must happen in this same drop tick); when the
+  // items API is unavailable, keep the files as they are.
+  const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
+  const files = Array.from(dataTransfer.files);
+  if (items.length !== files.length || items.some((item) => typeof item.webkitGetAsEntry !== "function")) {
+    return files;
+  }
+  return files.filter((_file, i) => items[i].webkitGetAsEntry()?.isDirectory !== true);
 }
 
 // Read the panel drag payload off a drop's DataTransfer. getData is readable on drop (the

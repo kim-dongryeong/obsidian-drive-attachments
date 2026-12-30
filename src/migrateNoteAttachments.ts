@@ -58,6 +58,9 @@ export interface MigrationUploadResult {
   source: MigrationUploadSource;
   item: DrivePickerItem;
   usedRootFallback: boolean;
+  // Confirmed-in-Drive: a liveness-checked reuse, or an upload whose Drive-reported md5 matched the
+  // local hash. False only when Drive reported no md5 at all — then the local file is never deleted.
+  verified: boolean;
   driveLinkNoteWikilink: string;
   driveLinkNotePath: string | null;
   referenceRewrites: ReferenceRewrite[];
@@ -114,7 +117,7 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
 
     contentEl.createEl("p", {
       text: this.settings.deleteLocalAfterMigrate
-        ? "On Confirm: upload (or reuse by md5) each attachment, create its Drive-link note, rewrite this note's references (embeds become inline Drive previews), then move the local file to trash (recoverable). A file still referenced by other notes is kept."
+        ? `On Confirm: upload (or reuse by md5) each attachment, create its Drive-link note, rewrite this note's references (embeds become inline Drive previews), then ${describeLocalDelete(this.app)}. A file still referenced by other notes is kept.`
         : "On Confirm: upload (or reuse by md5) each attachment, create its Drive-link note, and rewrite this note's references (embeds become inline Drive previews). Local files are kept — enable “Delete local file after migrating” in settings to slim the vault.",
       cls: "setting-item-description",
     });
@@ -198,7 +201,7 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
     details.createDiv({ text: `Refs to rewrite: ${candidate.references.length} in ${this.sourceFile.basename}` });
     details.createDiv({
       text: this.settings.deleteLocalAfterMigrate
-        ? "Will delete: yes — moved to trash (recoverable) only after a fully successful migration"
+        ? `Will delete: yes — ${describeLocalDelete(this.app)}, only after a fully successful migration`
         : "Will delete: no — local file kept (delete setting off)",
     });
 
@@ -311,7 +314,19 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
     // Gated deletion: setting ON, rewrite succeeded, and the file is not referenced by another note.
     if (this.settings.deleteLocalAfterMigrate && rewriteOk) {
       for (const outcome of migrated) {
+        if (!outcome.result.verified) {
+          // Drive reported no md5 for the upload, so the stored bytes were never confirmed — keep
+          // the local copy rather than delete on faith.
+          outcome.deletion = { state: "kept-unverified" };
+          continue;
+        }
         if (isReferencedByOtherNote(this.app, outcome.result.plan.candidate.file, this.sourceFile.path)) {
+          outcome.deletion = { state: "kept-referenced" };
+          continue;
+        }
+        if (isReferencedBySourceFrontmatter(this.app, outcome.result.plan.candidate.file, this.sourceFile)) {
+          // The rewrite pass only touches body links/embeds; a frontmatter reference in the source
+          // note (e.g. `cover: "[[img.png]]"`) was NOT rewritten, so deleting would break it.
           outcome.deletion = { state: "kept-referenced" };
           continue;
         }
@@ -368,10 +383,16 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
     try {
       const data = await this.app.vault.readBinary(candidate.file);
       const md5 = computeMd5Hex(data);
-      const duplicate = await this.dedup.findDuplicate({
+      let duplicate = await this.dedup.findDuplicate({
         md5,
         fileName: candidate.file.name,
       });
+      // Migration may TRASH the local copy on a reuse hit, and the vault-asset-note dedup layer
+      // matches on frontmatter alone — the Drive file behind it can be long gone. Confirm the hit is
+      // alive (exists + untrashed) before planning a reuse; a dead or unconfirmable hit uploads fresh.
+      if (duplicate && !(await this.dedup.isDriveItemLive(duplicate.item.id))) {
+        duplicate = null;
+      }
 
       return {
         candidate,
@@ -398,9 +419,13 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
     let item: DrivePickerItem;
     let source: MigrationUploadSource;
     let usedRootFallback = false;
+    // "May the local copy be destroyed?" — true only when the bytes are confirmed to live in Drive:
+    // a reuse hit (liveness-checked at plan time) or an upload whose stored md5 matched ours.
+    let verified = false;
     if (plan.dedupHit) {
       item = plan.dedupHit.item;
       source = "reused";
+      verified = true;
     } else {
       // vault.readBinary only hands out whole buffers, so migration keeps the buffer-backed source
       // (no streaming win here — vault attachments were small enough to live in the vault).
@@ -414,6 +439,15 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
         source: new BufferUploadSource(data),
         parentFolderId: parentFolderId ?? undefined,
       });
+      // The local original may be deleted below, so insist Drive stored EXACTLY the bytes we hashed.
+      // A mismatch fails this candidate before any rewrite: the note keeps its local link, nothing is
+      // deleted, and the (corrupt) Drive copy is reported for manual cleanup.
+      if (uploaded.md5Checksum && uploaded.md5Checksum.toLowerCase() !== plan.md5.toLowerCase()) {
+        throw new Error(
+          `Drive stored different bytes than the local file (md5 mismatch). The local file and its links are untouched; delete the bad upload "${uploaded.item.name}" in Drive before retrying.`,
+        );
+      }
+      verified = uploaded.md5Checksum !== null;
       item = uploaded.item;
       source = "uploaded";
       usedRootFallback = uploaded.usedRootFallback;
@@ -431,6 +465,7 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
       source,
       item,
       usedRootFallback,
+      verified,
       driveLinkNoteWikilink: driveLinkNote.wikilink,
       driveLinkNotePath: driveLinkNote.path,
       referenceRewrites: planReferenceRewrites(plan.candidate, driveLinkNote.wikilink, item.id),
@@ -439,7 +474,7 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
 }
 
 interface DeletionState {
-  state: "trashed" | "kept-referenced" | "delete-failed";
+  state: "trashed" | "kept-referenced" | "kept-unverified" | "delete-failed";
   detail?: string;
 }
 
@@ -468,9 +503,33 @@ function isMigrated(outcome: MigrationOutcome): outcome is MigratedOutcome {
 
 // True if any note OTHER than `exceptNotePath` still references `file` — deleting it would break them,
 // so the migration keeps it. The active note's own references are excluded (they've just been rewritten).
+// `fileManager.trashFile` honors the user's Obsidian "Deleted files" setting, which can be
+// "Permanently delete" — promising "trash (recoverable)" would then be false for the plugin's most
+// destructive action. Read the real setting and say what will actually happen.
+function describeLocalDelete(app: App): string {
+  const option = (app.vault as unknown as { getConfig?: (key: string) => unknown }).getConfig?.("trashOption");
+  return option === "none"
+    ? "PERMANENTLY delete the local file (your Obsidian “Deleted files” setting is set to permanent deletion)"
+    : "move the local file to trash (recoverable)";
+}
+
 function isReferencedByOtherNote(app: App, file: TFile, exceptNotePath: string): boolean {
   for (const [source, targets] of Object.entries(app.metadataCache.resolvedLinks)) {
     if (source !== exceptNotePath && targets[file.path]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The source note is excluded from isReferencedByOtherNote on the grounds that its references were
+// just rewritten — but only body links/embeds are rewritten. A frontmatter link to the attachment
+// (`cover: "[[img.png]]"`) survives the rewrite, so it must keep the file alive.
+function isReferencedBySourceFrontmatter(app: App, file: TFile, sourceFile: TFile): boolean {
+  const frontmatterLinks = app.metadataCache.getFileCache(sourceFile)?.frontmatterLinks ?? [];
+  for (const ref of frontmatterLinks) {
+    const resolved = app.metadataCache.getFirstLinkpathDest(ref.link, sourceFile.path);
+    if (resolved?.path === file.path) {
       return true;
     }
   }
@@ -483,6 +542,7 @@ function summarizeOutcome(outcome: MigrationOutcome, rewriteOk: boolean): string
   }
 
   const source = outcome.result.source === "uploaded" ? "uploaded" : "reused existing";
+  const rootFallback = outcome.result.usedRootFallback ? " (landed in Drive ROOT — the upload folder was not writable)" : "";
   const relink = rewriteOk ? "refs rewritten" : "refs NOT rewritten";
   let deletion = "";
   switch (outcome.deletion?.state) {
@@ -490,13 +550,16 @@ function summarizeOutcome(outcome: MigrationOutcome, rewriteOk: boolean): string
       deletion = "; local moved to trash";
       break;
     case "kept-referenced":
-      deletion = "; local kept (used by other notes)";
+      deletion = "; local kept (still referenced)";
+      break;
+    case "kept-unverified":
+      deletion = "; local kept (Drive did not confirm the stored bytes)";
       break;
     case "delete-failed":
       deletion = `; delete failed (${outcome.deletion.detail})`;
       break;
   }
-  return `${source} → ${outcome.result.driveLinkNoteWikilink}; ${relink}${deletion}`;
+  return `${source}${rootFallback} → ${outcome.result.driveLinkNoteWikilink}; ${relink}${deletion}`;
 }
 
 // Pure planning step — NO file is touched here (deletion and the actual splice are later increments).
