@@ -1,5 +1,6 @@
 import { arrayBufferToBase64, requestUrl } from "obsidian";
 import { DriveAuthService } from "./driveAuthService";
+import { isTrustedGoogleMediaUrl } from "./googleUrlGuard";
 
 const MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
 const MAX_CACHE_CHARS = 24 * 1024 * 1024;
@@ -74,6 +75,9 @@ export class DriveThumbnailService {
   }
 
   private async fetchDataUrl(sourceUrl: string): Promise<string> {
+    if (!isTrustedGoogleMediaUrl(sourceUrl)) {
+      throw new Error("Refused to send the Drive token to a non-Google thumbnail URL.");
+    }
     const accessToken = await this.auth.getAccessToken();
     const response = await requestUrl({
       url: sourceUrl,

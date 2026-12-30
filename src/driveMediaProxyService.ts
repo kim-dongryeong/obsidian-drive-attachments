@@ -1,4 +1,4 @@
-import { randomBytes } from "crypto";
+import { randomBytes, timingSafeEqual } from "crypto";
 import { createServer, IncomingMessage, Server, ServerResponse } from "http";
 import { request as httpsRequest } from "https";
 import { DriveAuthService } from "./driveAuthService";
@@ -88,7 +88,7 @@ export class DriveMediaProxyService {
 
   private async handleRequest(request: IncomingMessage, response: ServerResponse, token: string): Promise<void> {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    if (url.searchParams.get("token") !== token) {
+    if (!tokenMatches(url.searchParams.get("token"), token)) {
       sendText(response, 403, "forbidden");
       return;
     }
@@ -220,6 +220,15 @@ function getHeader(response: IncomingMessage, name: string): string | string[] |
     return value;
   }
   return null;
+}
+
+// Constant-time comparison of the ?token= query value against the session token (hygiene: an
+// equal-length mismatch and a prefix match take the same time, so timing reveals nothing).
+function tokenMatches(candidate: string | null, token: string): boolean {
+  if (!candidate || candidate.length !== token.length) {
+    return false;
+  }
+  return timingSafeEqual(Buffer.from(candidate), Buffer.from(token));
 }
 
 function sendText(response: ServerResponse, status: number, body: string): void {

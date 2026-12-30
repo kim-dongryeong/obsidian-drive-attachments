@@ -171,6 +171,15 @@ export class DriveAuthService {
     settings.encryptedRefreshToken = stored.encryptedValue;
     settings.refreshToken = stored.plainValue;
     settings.refreshTokenStorage = stored.storage;
+    if (stored.storage === "plain") {
+      // The promised "warned fallback" (docs/decisions.md): without an OS keychain the refresh token
+      // sits unencrypted in data.json, and the user should know — once per store, not silently.
+      new Notice(
+        "⚠️ Your system keychain is unavailable, so the Google sign-in token is stored unencrypted in " +
+          "this plugin's data.json. Keep that file out of backups and git syncs you share.",
+        10000,
+      );
+    }
   }
 
   private readRefreshToken(settings: GoogleDriveAttachmentBridgeSettings): string | null {
@@ -202,6 +211,13 @@ export class DriveAuthService {
         const error = requestUrl.searchParams.get("error");
 
         if (error) {
+          // Require the state here too: without it, ANY local process could abort a pending connect
+          // by hitting the loopback with ?error=… (Google echoes our state on error responses as well).
+          if (requestUrl.searchParams.get("state") !== state) {
+            response.writeHead(400);
+            response.end();
+            return;
+          }
           response.writeHead(200, { "Content-Type": "text/html" });
           response.end("<html><body><h2>Authorization failed.</h2><p>You can close this tab.</p></body></html>");
           finish(server, () => reject(new Error(`Auth error: ${error}`)));
@@ -262,7 +278,6 @@ export class DriveAuthService {
         authUrl.searchParams.set("code_challenge_method", "S256");
         const authUrlString = authUrl.toString();
         window.open(authUrlString);
-        console.debug("Drive authorization URL:", authUrlString);
         new Notice("🚀 Opened Google Drive authorization in your browser.");
       });
 

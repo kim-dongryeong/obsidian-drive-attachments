@@ -1,5 +1,6 @@
 import { Notice } from "obsidian";
 import { createServer, Server } from "http";
+import { randomBytes } from "crypto";
 import { DrivePickerItem } from "./driveTypes";
 import { getEffectivePickerAppId, GoogleDriveAttachmentBridgeSettings } from "./settings";
 
@@ -67,12 +68,26 @@ export class DrivePickerService {
 
       const abort = (): void => finish(() => resolve(null));
 
+      // The served page embeds the live OAuth access token, so the URL carries an unguessable nonce:
+      // without it, ANY local process (or a web page after DNS rebinding) could GET 127.0.0.1:<port>/
+      // during the 5-minute window and read the token. The nonce also authenticates the /picked
+      // callback (otherwise any cross-origin POST could forge the picked file). The Host check stops
+      // DNS-rebinding requests, whose Host is the attacker's domain, at the door.
+      const nonce = randomBytes(16).toString("hex");
+      let boundPort = 0;
+
       const server: Server = createServer((request, response) => {
         const url = request.url ?? "/";
 
-        if (request.method === "GET" && (url === "/" || url.startsWith("/?"))) {
+        if (request.headers.host !== `127.0.0.1:${boundPort}`) {
+          response.writeHead(403);
+          response.end();
+          return;
+        }
+
+        if (request.method === "GET" && (url === `/${nonce}` || url.startsWith(`/${nonce}?`))) {
           response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-          response.end(renderPickerPage(accessToken, settings.pickerApiKey, appId, foldersOnly));
+          response.end(renderPickerPage(accessToken, settings.pickerApiKey, appId, foldersOnly, nonce));
           return;
         }
 
@@ -86,21 +101,29 @@ export class DrivePickerService {
             response.end("ok");
             try {
               const payload = JSON.parse(body || "{}") as {
+                nonce?: string;
                 cancelled?: boolean;
                 id?: string;
                 name?: string;
                 mimeType?: string;
                 url?: string;
               };
+              if (payload.nonce !== nonce) {
+                // Not our picker page — ignore the forged/stray callback and keep waiting.
+                return;
+              }
               if (payload.cancelled) {
                 finish(() => resolve(null));
               } else if (payload.id && payload.url) {
+                const id = String(payload.id);
                 finish(() =>
                   resolve({
-                    id: String(payload.id),
+                    id,
                     name: String(payload.name ?? "Untitled"),
                     mimeType: String(payload.mimeType ?? ""),
-                    webViewLink: String(payload.url),
+                    // The URL is stored in notes/frontmatter verbatim, so only accept Google's own
+                    // web URLs; anything else falls back to the id-derived Drive link.
+                    webViewLink: safePickedUrl(String(payload.url), id),
                   }),
                 );
               } else {
@@ -123,7 +146,8 @@ export class DrivePickerService {
       server.listen(0, "127.0.0.1", () => {
         const address = server.address();
         const port = typeof address === "object" && address !== null ? address.port : 0;
-        const pickerUrl = `http://127.0.0.1:${port}/`;
+        boundPort = port;
+        const pickerUrl = `http://127.0.0.1:${port}/${nonce}`;
         window.open(pickerUrl);
         new Notice(
           `Opened the Drive picker in your browser. If it opened the wrong browser/profile, paste this URL into the browser signed in to Drive: ${pickerUrl}`,
@@ -141,8 +165,24 @@ export class DrivePickerService {
   }
 }
 
-function renderPickerPage(token: string, apiKey: string, appId: string, foldersOnly: boolean): string {
-  const config = JSON.stringify({ token, apiKey, appId, foldersOnly, folderMime: FOLDER_MIME });
+// The picked URL lands in notes and asset-note frontmatter verbatim, and the callback can in theory
+// be hit by anything local — accept only Google's own https web URLs, otherwise derive the canonical
+// Drive link from the file id.
+function safePickedUrl(rawUrl: string, id: string): string {
+  const fallback = `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return fallback;
+  }
+  const host = url.hostname.toLowerCase();
+  const trusted = host === "drive.google.com" || host === "docs.google.com" || host.endsWith(".google.com");
+  return url.protocol === "https:" && trusted ? rawUrl : fallback;
+}
+
+function renderPickerPage(token: string, apiKey: string, appId: string, foldersOnly: boolean, nonce: string): string {
+  const config = JSON.stringify({ token, apiKey, appId, foldersOnly, folderMime: FOLDER_MIME, nonce });
   const what = foldersOnly ? "folder" : "file";
   return `<!doctype html>
 <html lang="en">
@@ -161,6 +201,7 @@ function renderPickerPage(token: string, apiKey: string, appId: string, foldersO
   <script>
     var CONFIG = ${config};
     function report(payload) {
+      payload.nonce = CONFIG.nonce;
       fetch('/picked', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

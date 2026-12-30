@@ -150,9 +150,15 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
     const hasCredentials = Boolean(this.plugin.settings.clientId && this.plugin.settings.clientSecret);
 
     if (this.plugin.auth.isConnected) {
+      // Surface the safeStorage fallback: when the OS keychain was unavailable at connect time, the
+      // refresh token sits unencrypted in data.json — say so where the user manages the connection.
+      const plainTokenWarning =
+        this.plugin.settings.refreshTokenStorage === "plain" && this.plugin.settings.refreshToken
+          ? " ⚠️ Your system keychain is unavailable, so the sign-in token is stored unencrypted in this plugin's data.json — keep that file out of shared backups and git syncs."
+          : "";
       new Setting(containerEl)
         .setName("Status")
-        .setDesc(`✅ Connected as ${this.plugin.settings.accountEmail ?? "unknown"}.`)
+        .setDesc(`✅ Connected as ${this.plugin.settings.accountEmail ?? "unknown"}.${plainTokenWarning}`)
         .addButton((button) => {
           button
             .setButtonText("Switch account")

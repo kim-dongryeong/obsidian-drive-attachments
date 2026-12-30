@@ -4,6 +4,7 @@ import { askDriveTrashAction } from "./driveTrashModal";
 import { DriveScopeError, DriveTrashService } from "./driveTrashService";
 import { PREVIEW_LANGS } from "./codeBlockLang";
 import { GoogleDriveAttachmentBridgeSettings } from "./settings";
+import { isSafeHttpUrl } from "./googleUrlGuard";
 
 const DRIVE_FOLDER_URL = "https://drive.google.com/drive/folders/";
 const DRIVE_FILE_VIEW_URL = "https://drive.google.com/file/d/";
@@ -29,7 +30,9 @@ export class DriveNoteActionsService {
   ) {}
 
   openInDrive(driveId: string, webViewLink?: string | null): void {
-    const url = webViewLink && webViewLink.length > 0 ? webViewLink : `${DRIVE_FILE_VIEW_URL}${driveId}/view`;
+    // webViewLink can come from note frontmatter — refuse non-web schemes (file:, javascript:, …)
+    // instead of handing them to window.open, and fall back to the id-derived Drive URL.
+    const url = webViewLink && isSafeHttpUrl(webViewLink) ? webViewLink : `${DRIVE_FILE_VIEW_URL}${driveId}/view`;
     window.open(url);
   }
 

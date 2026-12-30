@@ -1,5 +1,6 @@
 import { App, arrayBufferToBase64, MarkdownPostProcessorContext, MarkdownView, Menu, Notice, requestUrl, setIcon, TFile } from "obsidian";
 import { setTrustedSvg } from "./svgUtil";
+import { isSafeHttpUrl, isTrustedGoogleMediaUrl } from "./googleUrlGuard";
 import { DriveAuthService } from "./driveAuthService";
 import { DriveMediaProxyService } from "./driveMediaProxyService";
 import { DriveMetadata, DriveMetadataService } from "./driveMetadataService";
@@ -1097,7 +1098,7 @@ export class DrivePreviewService {
       const link = el.createEl("a", {
         cls: "gdab-drive-preview-thumbnail-link",
         attr: {
-          href: target.webViewLink ?? thumbnailLink,
+          href: target.webViewLink && isSafeHttpUrl(target.webViewLink) ? target.webViewLink : thumbnailLink,
           target: "_blank",
           rel: "noopener",
         },
@@ -1131,6 +1132,11 @@ export class DrivePreviewService {
   // Fetch a Drive thumbnail with the OAuth token in the Authorization header, then inline it as a
   // data URL — the token never lands in the DOM/URL (unlike a `?access_token=` query param).
   private async fetchThumbnailDataUrl(url: string): Promise<string> {
+    // `thumbnailLink` can come straight from note frontmatter (`drive_thumbnail_link`), which anyone
+    // who can edit a note controls — never attach the OAuth token to a non-Google host.
+    if (!isTrustedGoogleMediaUrl(url)) {
+      throw new Error("Refused to send the Drive token to a non-Google thumbnail URL.");
+    }
     const accessToken = await this.auth.getAccessToken();
     const response = await requestUrl({
       url,
@@ -1173,7 +1179,7 @@ export class DrivePreviewService {
     if (options.detail) {
       card.createDiv({ cls: "gdab-drive-preview-card-detail", text: options.detail });
     }
-    if (options.url) {
+    if (options.url && isSafeHttpUrl(options.url)) {
       card.createEl("a", {
         text: "Open in Drive",
         attr: {
