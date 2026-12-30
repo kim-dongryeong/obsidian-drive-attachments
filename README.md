@@ -142,6 +142,15 @@ Everything works without it — search and the sidebar already cover browsing. I
 
 Your sign-in stays on your own computer — saved only inside your vault at `<vault>/.obsidian/plugins/drive-attachments/data.json`, and never sent anywhere else. It’s yours alone; the only thing to remember is not to share that one file (or sync it anywhere public).
 
+**If you sync your vault with git** (e.g. the Obsidian Git plugin), add these two lines to your vault's `.gitignore` so your sign-in and your Drive file index never land in the repository:
+
+```gitignore
+.obsidian/plugins/drive-attachments/data.json
+.obsidian/plugins/drive-attachments/drive-index.json
+```
+
+`data.json` holds your OAuth client credentials (and, on systems without a keychain, your sign-in token), and `drive-index.json` is a local search index that lists your Drive's file names and folders — both belong on your machine, not in a git history. Other sync tools (Obsidian Sync, iCloud) are fine for your own private devices; just don't publish these files.
+
 </details>
 
 <details>

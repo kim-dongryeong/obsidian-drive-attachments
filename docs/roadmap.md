@@ -203,3 +203,38 @@ folder cannot be picked even though Computers files appear in search and dedup.
 - The loop **writes code**; kdr re-auths and tests anything needing a live Google session
   (new scopes, the modal). Mark such steps clearly rather than claiming runtime verification.
 - One focused increment per turn; Codex drafts, Claude red-teams (see AGENTS.md protocol).
+
+## 2026-12-31 full review (security × correctness × performance) — shipped in 0.74.4
+
+A three-track audit (security / data-safety / performance) of 0.74.3. Several stale items above are
+in fact DONE and verified in code: M13's Korean search bug (NFC normalization in `searchMatch.ts`,
+unit-tested), M10 keyword highlighting, M14's lightbox. What the audit found and 0.74.4 fixed:
+
+- **Security:** thumbnail fetches attached the OAuth bearer token to URLs that can flow from note
+  frontmatter (`drive_thumbnail_link`) — now host-allowlisted (`googleUrlGuard.ts`). The Picker
+  loopback page (which embeds the access token) served it to ANY local GET — now behind a URL nonce
+  + Host check, and `/picked` must echo the nonce. Frontmatter links are scheme-checked before
+  `window.open`/`href`. Plaintext refresh-token fallback (no OS keychain) now warns. OAuth `?error`
+  abort requires the state. Media-proxy token compare is constant-time.
+- **Correctness (migrate = the delete path):** uploads request `md5Checksum` and migration verifies
+  it before any rewrite/delete; a reuse-existing plan first confirms the Drive file is alive
+  (untrashed); a frontmatter reference in the source note keeps the local file; texts tell the truth
+  when Obsidian's deleted-files setting is "Permanently delete"; root-fallback uploads are named in
+  the summary. Dropped directories are filtered out of editor drops.
+- **Performance:** per-keystroke panel search no longer NFC-normalizes + strips ~50k names/paths
+  (prepared `nameNFC`/`searchHaystack` at index settle); snapshot persists drop derived fields and
+  are debounced 15 s (was: full multi-MB stringify+write per delta sync); failed changes-syncs back
+  off 10 min instead of a ~60-request crawl per panel open; scoped search results memoized per paint.
+
+### Still open (from the same review, by priority)
+1. **Resumable upload hardening** — per-chunk retry/backoff on 5xx/network errors, token refresh per
+   chunk, `Content-Range: bytes */total` status probe on retry. Needs live large-file verification.
+2. **Drop-at-pointer** — the placeholder lands at the previous caret, not the drop coordinates
+   (`editor.getCursor()` in `dropController.ts`); try CM6 `posAtCoords`. Needs one live test.
+3. **Panel list rendering** — keyed row reuse in `refreshListOnly` (search repaints rebuild up to
+   200 rows per keystroke); extraction seam: `DrivePanelListRenderer` (pairs with T-011 P9).
+4. **Thumbnail fetch concurrency cap** (small semaphore) + per-thumbnail repaint via direct element
+   ref instead of a row querySelectorAll.
+5. **GitHub issues #1–#3 (user cnnlisboa, 2026-07-27, unanswered):** templated upload-folder routing
+   ({{filetype}}/{{folderpath}}), least-privilege search without full-drive read, property-driven
+   Drive folder sync. #1 is the strongest candidate (classic attachment-folder feature).
