@@ -1,5 +1,6 @@
 import { requestUrl, type RequestUrlResponse } from "obsidian";
 import { DriveAuthService } from "./driveAuthService";
+import { buildSearchHaystack } from "./searchMatch";
 import { assertValidDrivePickerItem, DRIVE_FOLDER_MIME_TYPE, DrivePickerItem } from "./driveTypes";
 
 const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files";
@@ -35,10 +36,23 @@ const DRIVE_INDEX_NO_TOKEN_TTL_MS = 5 * 60 * 1000;
 // delta syncs — they cannot heal that gap, so a steady stream of successful syncs must not keep
 // pushing the rebuild out. Manual "Refresh Drive index" bypasses both TTLs and rebuilds immediately.
 const DRIVE_INDEX_FULL_REBUILD_TTL_MS = 60 * 60 * 1000;
+// After a changes-sync failure already triggered one fallback full rebuild, further failing opens
+// serve the cached index for this long instead of launching another ~60-request crawl each time.
+const DRIVE_INDEX_SYNC_FAILURE_REBUILD_BACKOFF_MS = 10 * 60 * 1000;
 
 // `path` is the item's Drive folder path ("ancestor/names", own name excluded — same shape as the
 // rendered location path), precomputed by `computeItemPaths` so path search never walks per keystroke.
-export type DriveIndexItem = DrivePickerItem & { parents?: string[]; md5Checksum?: string; size?: string; path?: string };
+// `nameNFC`/`searchHaystack` are likewise derived at index-settle time so per-keystroke matching over
+// ~50k items is substring tests, not a normalize+strip pass per item. All three are recomputed on
+// hydrate/refresh/sync and stripped before the snapshot is persisted.
+export type DriveIndexItem = DrivePickerItem & {
+  parents?: string[];
+  md5Checksum?: string;
+  size?: string;
+  path?: string;
+  nameNFC?: string;
+  searchHaystack?: string;
+};
 
 // On-disk index snapshot (T-010). Restart hydrates from this and delta-syncs via the Changes API
 // instead of re-crawling the whole Drive, so the first search after an Obsidian restart is instant.
@@ -110,6 +124,11 @@ export class DriveIndexService {
   private refreshGeneration = 0;
   // One-shot disk hydration (T-010): load the persisted snapshot before the first crawl decision.
   private hydrated = false;
+  // Debounce handle for delta-sync persists (see schedulePersist).
+  private persistTimer: number | null = null;
+  // When a changes sync last failed AND triggered the full-rebuild fallback — the next failures
+  // within the backoff window serve the cached index instead of re-crawling on every open.
+  private lastSyncFailureRebuildAt: number | null = null;
 
   constructor(
     private readonly auth: DriveAuthService,
@@ -208,10 +227,23 @@ export class DriveIndexService {
       // makes a Drive rename/add/delete appear on the very next modal open with no TTL wait.
       if (this.hasChangePageToken() && !this.needsFullRebuild()) {
         return this.syncChanges().catch((error: unknown) => {
+          // A full rebuild is ~60 API requests, and ensureLoaded runs on every panel/modal open —
+          // if syncs fail persistently (quota, auth hiccup), rebuild at most once per window and
+          // otherwise serve the cached index with the error surfaced, instead of hammering Drive.
+          const now = Date.now();
+          if (this.lastSyncFailureRebuildAt !== null && now - this.lastSyncFailureRebuildAt < DRIVE_INDEX_SYNC_FAILURE_REBUILD_BACKOFF_MS) {
+            console.warn(
+              "[Drive Attachments] Drive changes sync failed again; serving the cached index (full rebuild backed off).",
+              error,
+            );
+            this.lastError = error instanceof Error ? error.message : String(error);
+            return this.getItems();
+          }
           console.warn(
             "[Drive Attachments] Drive changes sync failed; rebuilding the full index.",
             error,
           );
+          this.lastSyncFailureRebuildAt = now;
           return this.refresh();
         });
       }
@@ -265,16 +297,47 @@ export class DriveIndexService {
 
   // Write the current index to disk (best-effort). Skipped without a Changes cursor — a snapshot that
   // can't be caught up is useless to hydrate.
+  // Delta syncs run on every panel/modal open, and each persist is a full synchronous stringify +
+  // multi-MB write of the whole snapshot — coalesce bursts into one write shortly after the last
+  // change instead of one per sync. Full crawls still persist immediately (they mint the cursor).
+  private schedulePersist(): void {
+    if (!this.persistence || this.persistTimer !== null) {
+      return;
+    }
+    this.persistTimer = window.setTimeout(() => {
+      this.persistTimer = null;
+      void this.persist();
+    }, 15_000);
+  }
+
+  // Called from the plugin's onunload so a pending debounced persist isn't lost on quit. Losing one
+  // would only mean replaying the same deltas on next start, but flushing is nearly free.
+  flushPendingPersist(): void {
+    if (this.persistTimer !== null) {
+      window.clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+      void this.persist();
+    }
+  }
+
   private async persist(): Promise<void> {
     if (!this.persistence || !this.changePageToken) {
       return;
+    }
+    if (this.persistTimer !== null) {
+      // An immediate persist covers whatever a pending debounced one would have written.
+      window.clearTimeout(this.persistTimer);
+      this.persistTimer = null;
     }
     const snapshot: PersistedDriveIndexSnapshot = {
       schemaVersion: DRIVE_INDEX_SNAPSHOT_SCHEMA,
       fetchedAt: new Date().toISOString(),
       startPageToken: this.changePageToken,
-      files: this.items,
-      folders: this.folderIndex,
+      // Derived fields (path/nameNFC/searchHaystack) are recomputed on hydrate, and paths are often
+      // the longest strings on an item — stripping them shrinks the snapshot substantially and
+      // trims the synchronous JSON.stringify cost of every save.
+      files: this.items.map(stripDerivedIndexFields),
+      folders: this.folderIndex.map(stripDerivedIndexFields),
     };
     try {
       await this.persistence.save(snapshot);
@@ -415,11 +478,13 @@ export class DriveIndexService {
     this.changePageToken = newStartPageToken;
     this.lastLoadedAt = Date.now();
     this.lastError = null;
+    // A healthy sync re-arms the failure backoff: the next failure may rebuild immediately again.
+    this.lastSyncFailureRebuildAt = null;
     // Re-persist only when something actually changed (the common no-op sync writes nothing); keeps
     // the on-disk Changes cursor current so the next restart catches up from here, not from the last
     // full crawl.
     if (changes.length > 0) {
-      void this.persist();
+      this.schedulePersist();
     }
     return this.getItems();
   }
@@ -637,6 +702,8 @@ export class DriveIndexService {
     for (const item of this.items) {
       const parentId = item.parents?.[0];
       item.path = parentId ? resolveFolderPath(parentId) ?? undefined : undefined;
+      item.nameNFC = item.name.normalize("NFC");
+      item.searchHaystack = buildSearchHaystack(item.name, item.path);
     }
   }
 }
@@ -849,4 +916,14 @@ function isQuotaOrRateLimitError(reason: string, message: string): boolean {
     message.includes("quota") ||
     message.includes("daily limit")
   );
+}
+
+// Snapshot writer companion to computeItemPaths: the derived fields it stamps on items are
+// recomputed on hydrate, so they never need to hit the disk.
+function stripDerivedIndexFields(item: DriveIndexItem): DriveIndexItem {
+  if (item.path === undefined && item.nameNFC === undefined && item.searchHaystack === undefined) {
+    return item;
+  }
+  const { path: _path, nameNFC: _nameNFC, searchHaystack: _searchHaystack, ...rest } = item;
+  return rest;
 }

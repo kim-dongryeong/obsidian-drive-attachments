@@ -194,7 +194,9 @@ export class DriveSearchModal extends FuzzySuggestModal<DriveIndexItem> {
       if (results.length >= this.limit) {
         break;
       }
-      const haystack = normalizePathSearchText(this.getItemText(item));
+      // Prefer the haystack precomputed at index-settle time (same normalize+strip recipe); compute
+      // only for rows streamed mid-crawl that don't carry one yet.
+      const haystack = item.searchHaystack ?? normalizePathSearchText(this.getItemText(item));
       if (tokens.every((token) => haystack.includes(token))) {
         // Synthetic empty match: `renderSuggestion` renders name/path/hint itself and never reads
         // `match`, so no highlight ranges are needed.

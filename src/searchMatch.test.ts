@@ -32,3 +32,23 @@ describe("normalizePathSearchText", () => {
     expect(normalizePathSearchText("Mount-Fuji_Shot.JPG")).toBe("mountfujishotjpg");
   });
 });
+
+describe("prepared haystacks", () => {
+  it("buildSearchHaystack folds name and path with the same recipe as live matching", async () => {
+    const { buildSearchHaystack, matchesAllSearchTokensPrepared, tokenizePathSearchQuery, matchesAllSearchTokens } = await import("./searchMatch");
+    const name = "monthly-lease-contract-Kevin.pdf";
+    const path = "My Drive/KCH/받았음".normalize("NFD");
+    const haystack = buildSearchHaystack(name, path);
+    const tokens = tokenizePathSearchQuery("받았음 lease pdf");
+    expect(matchesAllSearchTokensPrepared(tokens, haystack)).toBe(true);
+    // Same verdict as the unprepared matcher on the same text.
+    expect(matchesAllSearchTokens(tokens, `${name} ${path}`)).toBe(true);
+    expect(matchesAllSearchTokensPrepared(tokenizePathSearchQuery("없는토큰"), haystack)).toBe(false);
+  });
+
+  it("buildSearchHaystack without a path matches name-only", async () => {
+    const { buildSearchHaystack, matchesAllSearchTokensPrepared, tokenizePathSearchQuery } = await import("./searchMatch");
+    const haystack = buildSearchHaystack("Mount-Fuji_Shot.JPG");
+    expect(matchesAllSearchTokensPrepared(tokenizePathSearchQuery(".jpg mount"), haystack)).toBe(true);
+  });
+});

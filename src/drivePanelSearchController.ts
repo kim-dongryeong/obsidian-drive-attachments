@@ -4,7 +4,7 @@ import { DriveIndexItem, DriveIndexService } from "./driveIndexService";
 import { DriveSearchLocationQuery, DriveSearchResult, DriveSearchService } from "./driveSearchService";
 import { DrivePanelLocation, RECENT_ROOT, SHARED_WITH_ME_ROOT, STARRED_ROOT, TRASH_ROOT } from "./drivePanelLocation";
 import { matchesTypeCategory, PanelModifiedRange, PanelOwnerOption, PanelTypeCategory } from "./drivePanelFormat";
-import { matchesAllSearchTokens, tokenizePathSearchQuery } from "./searchMatch";
+import { buildSearchHaystack, matchesAllSearchTokensPrepared, tokenizePathSearchQuery } from "./searchMatch";
 
 const DRIVE_PANEL_SEARCH_DEBOUNCE_MS = 300;
 export const DRIVE_PANEL_SEARCH_RESULT_LIMIT = 200;
@@ -87,12 +87,49 @@ export class DrivePanelSearchController {
     ];
   }
 
+  // One search paint asks for the scoped items 2-3 times (list body, status line, has-more), and in
+  // current-folder scope each ask rebuilt the merge maps AND filterToFolderSubtree's parent walk over
+  // the whole index. The inputs are whole-array reassignments, so reference equality is an exact
+  // invalidation key.
+  private scopedSearchMemo: {
+    indexItems: DriveIndexItem[];
+    serverItems: DriveBrowserItem[];
+    location: string;
+    folderId: string | undefined;
+    result: DriveBrowserItem[];
+  } | null = null;
+
   locationScopedDriveSearchItems(): DriveBrowserItem[] {
+    const folderId =
+      this.searchLocation === "current-folder"
+        ? this.searchOriginPath?.[this.searchOriginPath.length - 1]?.id
+        : undefined;
+    const memo = this.scopedSearchMemo;
+    if (
+      memo &&
+      memo.indexItems === this.searchIndexItems &&
+      memo.serverItems === this.searchServerItems &&
+      memo.location === this.searchLocation &&
+      memo.folderId === folderId
+    ) {
+      return memo.result;
+    }
+    const result = this.computeLocationScopedDriveSearchItems(folderId);
+    this.scopedSearchMemo = {
+      indexItems: this.searchIndexItems,
+      serverItems: this.searchServerItems,
+      location: this.searchLocation,
+      folderId,
+      result,
+    };
+    return result;
+  }
+
+  private computeLocationScopedDriveSearchItems(folderId: string | undefined): DriveBrowserItem[] {
     if (this.searchLocation === "anywhere") {
       return this.mergeDriveSearchItems();
     }
     if (this.searchLocation === "current-folder") {
-      const folderId = this.searchOriginPath?.[this.searchOriginPath.length - 1]?.id;
       return folderId ? this.index.filterToFolderSubtree(this.mergeDriveSearchItems(), folderId) : [];
     }
     // The index intentionally does not persist starred/shared/ownership/trash metadata. These
@@ -223,7 +260,10 @@ export class DrivePanelSearchController {
     const scored: Array<{ item: DriveIndexItem; score: number }> = [];
     const fuzzyIds = new Set<string>();
     for (const item of items) {
-      const match = fuzzySearch(item.name.normalize("NFC"));
+      // nameNFC/searchHaystack are precomputed when the index settles; the per-item fallbacks only
+      // run for rows streamed mid-crawl. This runs on EVERY keystroke over ~50k items, so the
+      // per-item normalize+strip passes it replaces were the panel search's dominant cost.
+      const match = fuzzySearch(item.nameNFC ?? item.name.normalize("NFC"));
       if (match !== null) {
         scored.push({ item, score: match.score });
         fuzzyIds.add(item.id);
@@ -241,7 +281,7 @@ export class DrivePanelSearchController {
         : items.filter(
             (item) =>
               !fuzzyIds.has(item.id) &&
-              matchesAllSearchTokens(tokens, item.path ? `${item.name} ${item.path}` : item.name),
+              matchesAllSearchTokensPrepared(tokens, item.searchHaystack ?? buildSearchHaystack(item.name, item.path)),
           );
     return [...scored.map((entry) => entry.item), ...tokenOnly];
   }

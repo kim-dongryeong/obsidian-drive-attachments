@@ -58,6 +58,8 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
   onunload(): void {
     // Release preview blob URLs / cached data URLs so their byte buffers can be GC'd.
     this.preview?.dispose();
+    // Write out a pending debounced index persist so the on-disk Changes cursor stays current.
+    this.index?.flushPendingPersist();
   }
 
   async onload(): Promise<void> {

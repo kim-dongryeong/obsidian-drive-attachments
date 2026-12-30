@@ -21,3 +21,14 @@ export function matchesAllSearchTokens(tokens: string[], text: string): boolean 
   const haystack = normalizePathSearchText(text);
   return tokens.every((token) => haystack.includes(token));
 }
+
+// The normalize+strip pass above is the expensive half of matching. For corpora that are searched on
+// every keystroke (the ~50k-item Drive index), build each item's haystack ONCE when the index
+// settles, and match against the prepared string with plain substring tests.
+export function buildSearchHaystack(name: string, path?: string): string {
+  return normalizePathSearchText(path ? `${name} ${path}` : name);
+}
+
+export function matchesAllSearchTokensPrepared(tokens: string[], preparedHaystack: string): boolean {
+  return tokens.every((token) => preparedHaystack.includes(token));
+}
