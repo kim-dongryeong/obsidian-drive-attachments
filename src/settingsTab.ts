@@ -1,3 +1,10 @@
+import {
+  getTemplateProperties,
+  getUploadTemplateProblem,
+  resolveUploadFolderSegments,
+  UPLOAD_TEMPLATE_CUSTOM_START,
+  UPLOAD_TEMPLATE_PRESETS,
+} from "./uploadFolderTemplate";
 import { App, debounce, Notice, PluginSettingTab, Setting } from "obsidian";
 import { PasteJsonCredentialsModal } from "./connectModal";
 import { PanelFolderPickerModal } from "./drivePanelModals";
@@ -471,6 +478,7 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
           });
       });
     this.appendUploadFolderPath(uploadFolderSetting.descEl);
+    this.renderOrganizeUploads(containerEl);
 
     // ===================================================================================
     // ADVANCED — behind the expander
@@ -929,6 +937,88 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
   // under its description, so same-named folders are distinguishable. Resolved async so the tab
   // renders instantly; the line is only created once a full path resolves — an unreadable folder
   // or ancestor chain (drive.file 403, offline, deleted folder) simply shows nothing.
+  private renderOrganizeUploads(containerEl: HTMLElement): void {
+    const settings = this.plugin.settings;
+    const presets: Array<[string, string]> = [
+      ["", "Off — everything in one folder"],
+      [UPLOAD_TEMPLATE_PRESETS.folderpath, "Same folders as the note"],
+      [UPLOAD_TEMPLATE_PRESETS.rootfolder, "The note's top folder"],
+      [UPLOAD_TEMPLATE_PRESETS.filetype, "By file type"],
+      [UPLOAD_TEMPLATE_PRESETS.property, "By the note's status property"],
+    ];
+    const isPreset = presets.some(([template]) => template === settings.uploadFolderTemplate);
+
+    new Setting(containerEl)
+      .setName("Organize uploads")
+      .setDesc(
+        "Sort files uploaded from a note into subfolders of the upload folder. Missing folders are created " +
+          "for you. Files already in Drive stay where they are.",
+      )
+      .addDropdown((dropdown) => {
+        presets.forEach(([template, label]) => {
+          dropdown.addOption(template, label);
+        });
+        dropdown
+          .addOption("custom", "Custom")
+          .setValue(isPreset ? settings.uploadFolderTemplate : "custom")
+          .onChange(async (value) => {
+            settings.uploadFolderTemplate = value === "custom" ? UPLOAD_TEMPLATE_CUSTOM_START : value;
+            await this.plugin.saveSettings();
+            this.redisplayPreservingScroll();
+          });
+      });
+
+    if (!settings.uploadFolderTemplate) {
+      return;
+    }
+
+    const patternSetting = new Setting(containerEl)
+      .setName("Folder pattern")
+      .setDesc(
+        "Placeholders: {{folderpath}}, {{rootfolder}}, {{notename}}, {{filetype}}, and {{property:name}} for " +
+          "any property of the note. Use / between folders.",
+      );
+    const exampleEl = patternSetting.descEl.createDiv();
+    const update = () => {
+      const template = settings.uploadFolderTemplate;
+      const problem = getUploadTemplateProblem(template);
+      const properties = getTemplateProperties(template);
+      const example = resolveUploadFolderSegments(template, {
+        notePath: "Video Ads/E-Com/Summer.md",
+        fileName: "poster.png",
+        frontmatter: Object.fromEntries(properties.map((name) => [name, "Studying"])),
+      });
+      exampleEl.setText(
+        problem
+          ? `⚠️ ${problem} Until this is fixed, files go straight to the upload folder.`
+          : `Example: poster.png dropped into “Video Ads/E-Com/Summer” → ${["Upload folder", ...example, "poster.png"].join(" / ")}`,
+      );
+      moveSetting.settingEl.toggle(!problem && properties.length > 0);
+    };
+    patternSetting.addText((text) => {
+      text.setValue(settings.uploadFolderTemplate).onChange(async (value) => {
+        settings.uploadFolderTemplate = value.trim();
+        update();
+        await this.plugin.saveSettings();
+      });
+    });
+
+    const moveSetting = new Setting(containerEl)
+      .setName("Move files when the property changes")
+      .setDesc(
+        "Example: change status from Studying to Annotated, and the files uploaded from that note move to the " +
+          "Annotated folder a few seconds later. Links keep working. Only files uploaded with this pattern move, " +
+          "and a file you moved yourself in Drive is left alone.",
+      )
+      .addToggle((toggle) => {
+        toggle.setValue(settings.moveUploadsOnPropertyChange).onChange(async (value) => {
+          settings.moveUploadsOnPropertyChange = value;
+          await this.plugin.saveSettings();
+        });
+      });
+    update();
+  }
+
   private appendUploadFolderPath(descEl: HTMLElement): void {
     const folderId = this.plugin.settings.defaultUploadFolderId;
     if (!folderId || !this.plugin.auth.isConnected) {

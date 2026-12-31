@@ -1,3 +1,4 @@
+import type { UploadRoutingService } from "./uploadRoutingService";
 import { App, ButtonComponent, Editor, EditorPosition, MarkdownFileInfo, MarkdownView, Modal, Notice } from "obsidian";
 import { askDriveDedupAction } from "./driveDedupModal";
 import { computeMd5HexFromSource, DriveDedupHit, DriveDedupService } from "./driveDedupService";
@@ -43,6 +44,7 @@ export class DropController {
     // Returns true when connected; otherwise opens the Connect modal and returns false, so a drop or
     // paste while signed out prompts sign-in instead of jumping to the upload-folder picker.
     private readonly promptConnectIfNeeded: () => boolean,
+    private readonly routing: UploadRoutingService,
   ) {}
 
   /**
@@ -317,12 +319,15 @@ export class DropController {
           // "upload-anyway" falls through to the unchanged upload path, reusing the same source.
         }
 
+        const mimeType = file.type || "application/octet-stream";
+        const route = await this.routing.route(parentFolderId, sourceFile?.path ?? null, file.name, mimeType);
         const result = await this.upload.uploadFile({
           name: file.name,
-          mimeType: file.type || "application/octet-stream",
+          mimeType,
           source,
-          parentFolderId,
+          parentFolderId: route.folderId,
         });
+        await this.routing.remember(result.item.id, route, result.usedRootFallback);
         if (result.md5Checksum && result.md5Checksum.toLowerCase() !== md5.toLowerCase()) {
           // The local file stays in place on a drop, so this is a warning, not a rollback — but the
           // user should know the Drive copy does not hold the bytes they dropped.

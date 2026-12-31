@@ -162,7 +162,21 @@ Your sign-in stays on your own computer — saved only inside your vault at `<va
 
 **Search finds nothing / connection issues.** Make sure the **Google Drive API** is turned on for your project, then reconnect from the plugin settings.
 
-**Choosing where uploads go.** In settings → Default upload folder, click the folder button to browse your Drive, or paste the folder's link straight from drive.google.com. Leave it empty to upload to your Drive root.
+**Choosing where uploads go.** In settings → Default upload folder, click **Choose folder** to browse your Drive, or paste the folder's link straight from drive.google.com. If you haven't chosen one, your first upload asks.
+
+**Sorting uploads into folders.** In settings → Organize uploads, choose how files uploaded from a note are sorted below your upload folder. For `ad.png` dropped into `Video Ads/E-Com/Summer.md`:
+
+| Choice | Pattern | The file goes to |
+|---|---|---|
+| Same folders as the note | `{{folderpath}}` | `Video Ads/E-Com/` |
+| The note's top folder | `{{rootfolder}}` | `Video Ads/` |
+| By file type | `{{filetype}}` | `PNG/` |
+| By the note's status property | `{{property:status}}` | `Studying/` when the note says `status: Studying` |
+| Custom | any mix, e.g. `{{folderpath}}/{{filetype}}` | `Video Ads/E-Com/PNG/` |
+
+Missing folders are created for you. `{{notename}}` and `{{property:any-name}}` work too. Files you add from the Drive panel still go to the folder open in the panel.
+
+**Moving files when a property changes.** With a property in the pattern, you can also turn on **Move files when the property changes**: change `status` from `Studying` to `Annotated`, and the files uploaded from that note move to `Annotated/` a few seconds later. Links in your notes keep working. It only moves files uploaded with the current pattern, from the computer that uploaded them, and it leaves a file alone once you have moved it yourself in Drive.
 
 **Deleting files the plugin didn’t upload.** By default the plugin can only delete files it created. To let it delete anything in your Drive, grant full Drive access in the plugin settings (and on the Google consent screen) — enable this only if you’re comfortable with that.
 

@@ -1,3 +1,4 @@
+import type { UploadRoutingService } from "./uploadRoutingService";
 import {
   App,
   ButtonComponent,
@@ -105,6 +106,7 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
     // Resolves null if that picker is cancelled. Injected from main.ts (wraps
     // plugin.ensureDefaultUploadFolder).
     private readonly ensureDefaultUploadFolder: () => Promise<string | null>,
+    private readonly routing: UploadRoutingService,
   ) {
     super(app);
   }
@@ -433,11 +435,15 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
       // Already resolved once up front in execute() before any upload started; settings.defaultUploadFolderId
       // is set by then, so this just reads it back (no re-prompt).
       const parentFolderId = await this.ensureDefaultUploadFolder();
+      const mimeType = getLocalAttachmentMimeType(plan.candidate.file);
+      const route = parentFolderId
+        ? await this.routing.route(parentFolderId, this.sourceFile.path, plan.candidate.file.name, mimeType)
+        : null;
       const uploaded = await this.upload.uploadFile({
         name: plan.candidate.file.name,
-        mimeType: getLocalAttachmentMimeType(plan.candidate.file),
+        mimeType,
         source: new BufferUploadSource(data),
-        parentFolderId: parentFolderId ?? undefined,
+        parentFolderId: route?.folderId,
       });
       // The local original may be deleted below, so insist Drive stored EXACTLY the bytes we hashed.
       // A mismatch fails this candidate before any rewrite: the note keeps its local link, nothing is
@@ -446,6 +452,9 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
         throw new Error(
           `Drive stored different bytes than the local file (md5 mismatch). The local file and its links are untouched; delete the bad upload "${uploaded.item.name}" in Drive before retrying.`,
         );
+      }
+      if (route) {
+        await this.routing.remember(uploaded.item.id, route, uploaded.usedRootFallback);
       }
       verified = uploaded.md5Checksum !== null;
       item = uploaded.item;
@@ -701,6 +710,7 @@ export function openMigrateNoteAttachmentsPreview(
   insert: InsertService,
   settings: GoogleDriveAttachmentBridgeSettings,
   ensureDefaultUploadFolder: () => Promise<string | null>,
+  routing: UploadRoutingService,
 ): void {
   const activeFile = app.workspace.getActiveFile();
   if (!(activeFile instanceof TFile) || activeFile.extension !== "md") {
@@ -717,6 +727,7 @@ export function openMigrateNoteAttachmentsPreview(
     insert,
     settings,
     ensureDefaultUploadFolder,
+    routing,
   ).open();
 }
 

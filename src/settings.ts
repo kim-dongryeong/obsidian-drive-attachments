@@ -1,3 +1,4 @@
+import type { RoutedUpload } from "./uploadRoutingService";
 export type LinkFormat = "embed" | "inline" | "asset-note";
 
 export function isLinkFormat(value: string): value is LinkFormat {
@@ -221,6 +222,13 @@ export interface GoogleDriveAttachmentBridgeSettings {
   pickerAppId: string;
   defaultUploadFolderId: string;
   defaultUploadFolderName: string;
+  // "Organize uploads": folder template below the default upload folder, e.g. "{{folderpath}}".
+  // Empty = off (everything lands directly in the upload folder).
+  uploadFolderTemplate: string;
+  // Opt-in: when a property used by the template changes, move the files uploaded from that note.
+  moveUploadsOnPropertyChange: boolean;
+  // Drive file id → where a property-based template put it. Always replaced, never mutated in place.
+  routedUploads: Record<string, RoutedUpload>;
 }
 
 // Google OAuth client IDs have the shape `<projectNumber>-<hash>.apps.googleusercontent.com`, and the
@@ -311,4 +319,7 @@ export const DEFAULT_SETTINGS: GoogleDriveAttachmentBridgeSettings = {
   pickerAppId: "",
   defaultUploadFolderId: "",
   defaultUploadFolderName: "",
+  uploadFolderTemplate: "",
+  moveUploadsOnPropertyChange: false,
+  routedUploads: {},
 };

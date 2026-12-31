@@ -4,6 +4,8 @@ import { ConnectModal, renderConnectControls } from "./connectModal";
 import { CustomIconPackService } from "./customIconPack";
 import { askDriveDedupAction } from "./driveDedupModal";
 import { computeMd5HexFromSource, DriveDedupHit, DriveDedupService } from "./driveDedupService";
+import { DriveFileOpsService } from "./driveFileOpsService";
+import { DriveFolderApiClient, DriveFolderService } from "./driveFolderService";
 import { DriveIndexService, PersistedDriveIndexSnapshot } from "./driveIndexService";
 import { DriveMediaProxyService } from "./driveMediaProxyService";
 import { DriveMetadataService } from "./driveMetadataService";
@@ -25,6 +27,7 @@ import { InsertService } from "./insertService";
 import { openMigrateNoteAttachmentsPreview } from "./migrateNoteAttachments";
 import { DEFAULT_SETTINGS, GoogleDriveAttachmentBridgeSettings, parseOAuthClientJson } from "./settings";
 import { GoogleDriveAttachmentBridgeSettingTab } from "./settingsTab";
+import { UploadRoutingService } from "./uploadRoutingService";
 
 interface AppWithSettings {
   setting?: {
@@ -54,12 +57,14 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
   // Memoized in-flight promise for ensureDefaultUploadFolder() so concurrent first uploads (e.g. a
   // multi-file drop) share one folder-picker modal instead of each opening their own.
   private ensureDefaultUploadFolderPromise: Promise<string | null> | null = null;
+  routing!: UploadRoutingService;
 
   onunload(): void {
     // Release preview blob URLs / cached data URLs so their byte buffers can be GC'd.
     this.preview?.dispose();
     // Write out a pending debounced index persist so the on-disk Changes cursor stays current.
     this.index?.flushPendingPersist();
+    this.routing?.dispose();
   }
 
   async onload(): Promise<void> {
@@ -134,7 +139,8 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
       this.forceRefreshDrivePreviews();
     });
     this.panelDragModifiers = new PanelDragModifierTracker();
-    this.dropController = new DropController(this.app, this.upload, this.insert, this.dedup, this.metadata, () => this.settings, this.panelDragModifiers, () => this.ensureDefaultUploadFolder(), () => this.promptConnectIfNeeded());
+    this.setUpUploadRouting();
+    this.dropController = new DropController(this.app, this.upload, this.insert, this.dedup, this.metadata, () => this.settings, this.panelDragModifiers, () => this.ensureDefaultUploadFolder(), () => this.promptConnectIfNeeded(), this.routing);
 
     this.addSettingTab(new GoogleDriveAttachmentBridgeSettingTab(this.app, this));
     this.registerView(
@@ -290,7 +296,7 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
         if (!this.promptConnectIfNeeded()) {
           return true;
         }
-        openMigrateNoteAttachmentsPreview(this.app, this.dedup, this.upload, this.insert, this.settings, () => this.ensureDefaultUploadFolder());
+        openMigrateNoteAttachmentsPreview(this.app, this.dedup, this.upload, this.insert, this.settings, () => this.ensureDefaultUploadFolder(), this.routing);
         return true;
       },
     });
@@ -413,12 +419,15 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
           }
           let result: DriveUploadResult;
           try {
+            const mimeType = file.type || "application/octet-stream";
+            const route = await this.routing.route(parentFolderId, sourceFile?.path ?? null, file.name, mimeType);
             result = await this.upload.uploadFile({
               name: file.name,
-              mimeType: file.type || "application/octet-stream",
+              mimeType,
               source,
-              parentFolderId,
+              parentFolderId: route.folderId,
             });
+            await this.routing.remember(result.item.id, route, result.usedRootFallback);
           } catch (error) {
             replacePlaceholder(editor, placeholder, `**⚠️ Drive upload failed: ${file.name}**`);
             throw error;
@@ -537,6 +546,39 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
         }
       }),
     );
+  }
+
+  // "Organize uploads": sorts uploads into subfolders and, when opted in, follows property changes.
+  private setUpUploadRouting(): void {
+    const fileOps = new DriveFileOpsService(this.auth);
+    this.routing = new UploadRoutingService({
+      folders: new DriveFolderService(
+        new DriveFolderApiClient(this.auth, (name, parentId) => this.upload.createFolder(name, parentId)),
+      ),
+      moveFile: (fileId, addParentId, removeParentId) => fileOps.moveFile(fileId, addParentId, removeParentId),
+      getSettings: () => this.settings,
+      saveSettings: () => this.saveSettings(),
+      getFrontmatter: (notePath) => {
+        const cache = this.app.metadataCache.getCache(notePath);
+        return cache ? cache.frontmatter ?? null : undefined;
+      },
+      isConnected: () => this.auth.isConnected,
+      notify: (message) => {
+        new Notice(message);
+      },
+    });
+    this.registerEvent(this.app.metadataCache.on("changed", (file) => this.routing.noteChanged(file.path)));
+    this.registerEvent(
+      this.app.vault.on("rename", (file, oldPath) => {
+        void this.routing.noteRenamed(oldPath, file.path);
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("delete", (file) => {
+        void this.routing.noteDeleted(file.path);
+      }),
+    );
+    this.app.workspace.onLayoutReady(() => this.routing.checkAllNotes());
   }
 
   // Shared connect flow for the Drive panel's "Connect" button and ConnectModal: import credentials if
