@@ -580,6 +580,7 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
       notify: (message) => {
         new Notice(message);
       },
+      onDriveChanged: debounce(() => this.forEachDrivePanel((view) => view.driveChanged()), 300, true),
     });
     this.registerEvent(this.app.metadataCache.on("changed", (file) => this.routing.noteChanged(file.path)));
     this.registerEvent(
@@ -796,22 +797,20 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
     document.body.style.setProperty("--gdab-custom-icon-size", `${this.settings.customIconSize}px`);
   }
 
-  refreshDrivePanelThemes(): void {
+  private forEachDrivePanel(run: (view: DrivePanelView) => void): void {
     this.app.workspace.getLeavesOfType(DRIVE_PANEL_VIEW_TYPE).forEach((leaf) => {
-      const view = leaf.view;
-      if (view instanceof DrivePanelView) {
-        view.refreshTheme();
+      if (leaf.view instanceof DrivePanelView) {
+        run(leaf.view);
       }
     });
   }
 
+  refreshDrivePanelThemes(): void {
+    this.forEachDrivePanel((view) => view.refreshTheme());
+  }
+
   refreshDrivePanelAvailability(): void {
-    this.app.workspace.getLeavesOfType(DRIVE_PANEL_VIEW_TYPE).forEach((leaf) => {
-      const view = leaf.view;
-      if (view instanceof DrivePanelView) {
-        view.refreshAvailability();
-      }
-    });
+    this.forEachDrivePanel((view) => view.refreshAvailability());
   }
 
   // Pack file I/O, invoked by the Settings buttons (and shareable from anywhere). Each shows a Notice.

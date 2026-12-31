@@ -40,6 +40,8 @@ export interface UploadRoutingDeps {
   getFrontmatter: (notePath: string) => Record<string, unknown> | null | undefined;
   isConnected: () => boolean;
   notify: (message: string) => void;
+  // Files were added or moved from outside the Drive panel, so an open panel should show them.
+  onDriveChanged: () => void;
 }
 
 // Wait until typing has settled, so "Anno" on the way to "Annotated" never becomes a Drive folder.
@@ -85,6 +87,7 @@ export class UploadRoutingService {
   // Call after a successful upload. Never throws: the file is already in Drive, so failing to save this
   // bookkeeping must not look like a failed upload. A root-fallback upload is not where the route says, so skip it.
   async remember(driveId: string, route: UploadRoute, usedRootFallback: boolean): Promise<void> {
+    this.deps.onDriveChanged();
     if (!route.record || usedRootFallback) {
       return;
     }
@@ -175,6 +178,7 @@ export class UploadRoutingService {
 
     const destinations = new Set(moved.map(({ destination }) => destination));
     if (moved.length > 0) {
+      this.deps.onDriveChanged();
       const what = moved.length === 1 ? moved[0].name : `${moved.length} files`;
       const where = destinations.size === 1 ? `to “${moved[0].destination}”` : "to match their notes";
       this.deps.notify(`Moved ${what} ${where} in Drive.`);

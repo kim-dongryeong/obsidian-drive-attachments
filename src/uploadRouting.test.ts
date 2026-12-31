@@ -146,6 +146,7 @@ describe("UploadRoutingService", () => {
     const moveFile = vi.fn(async (id: string, add: string, _remove: string) => {
       drive.items.get(id)!.parents = [add];
     });
+    const onDriveChanged = vi.fn();
     const service = new UploadRoutingService({
       folders: new DriveFolderService(drive),
       moveFile,
@@ -154,6 +155,7 @@ describe("UploadRoutingService", () => {
       getFrontmatter: (path) => notes[path],
       isConnected: () => true,
       notify: (message) => messages.push(message),
+      onDriveChanged,
     });
     const upload = async (id = "file") => {
       const route = await service.route("base", NOTE, "ad.png", "image/png");
@@ -163,8 +165,18 @@ describe("UploadRoutingService", () => {
     };
     const folderOf = (id = "file") => drive.items.get(drive.items.get(id)!.parents[0])!.name;
     const settle = () => vi.advanceTimersByTimeAsync(6000);
-    return { drive, settings, notes, messages, moveFile, service, upload, folderOf, settle };
+    return { onDriveChanged, drive, settings, notes, messages, moveFile, service, upload, folderOf, settle };
   }
+
+  it("tells an open Drive panel about an upload and about a move", async () => {
+    const { service, notes, upload, settle, onDriveChanged } = setUp();
+    await upload();
+    expect(onDriveChanged).toHaveBeenCalledTimes(1);
+    notes[NOTE] = { status: "Done" };
+    service.noteChanged(NOTE);
+    await settle();
+    expect(onDriveChanged).toHaveBeenCalledTimes(2);
+  });
 
   it("moves the file when the property changes (issue #3)", async () => {
     const t = setUp();

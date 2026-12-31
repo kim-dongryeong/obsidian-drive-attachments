@@ -351,6 +351,12 @@ export class DrivePanelView extends ItemView {
   // Search enablement and OAuth grants can change while this leaf stays open. Re-run the same
   // availability gates as onOpen so disabling/disconnecting immediately replaces the live browser
   // with its CTA, while enabling/reconnecting reloads Drive instead of leaving a stale empty panel.
+  // A note upload or an automatic move changed Drive behind the panel's back.
+  driveChanged(): void {
+    this.data.invalidateAll();
+    void this.data.loadCurrentFolder(true);
+  }
+
   refreshAvailability(): void {
     this.leaveUnlistableRoot();
     this.searchCtl.exitDriveSearch();
