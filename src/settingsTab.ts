@@ -988,10 +988,13 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
         fileName: "poster.png",
         frontmatter: Object.fromEntries(properties.map((name) => [name, "Studying"])),
       });
+      // Say where "Studying" comes from; without this the example looks unrelated to the note.
+      const propertyExample =
+        properties.length > 0 ? `, whose properties say ${properties.map((name) => `“${name}: Studying”`).join(" and ")}` : "";
       exampleEl.setText(
         problem
           ? `⚠️ ${problem} Until this is fixed, files go straight to the upload folder.`
-          : `Example: poster.png dropped into “Video Ads/E-Com/Summer” → ${["Upload folder", ...example, "poster.png"].join(" / ")}`,
+          : `Example: poster.png dropped into the note “Video Ads/E-Com/Summer”${propertyExample} → ${["Upload folder", ...example, "poster.png"].join(" / ")}`,
       );
       moveSetting.settingEl.toggle(!problem && properties.length > 0);
     };
