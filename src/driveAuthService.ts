@@ -1,19 +1,14 @@
 import { Notice, requestUrl } from "obsidian";
-import { createServer, Server } from "http";
-import { createHash, randomBytes } from "crypto";
+import type { Server } from "http";
+import { nodeHttp } from "./nodeModules";
+import { DRIVE_FILE_SCOPE, DRIVE_FULL_SCOPE, DRIVE_METADATA_READONLY_SCOPE, DRIVE_READONLY_SCOPE } from "./driveScopes";
+import type { PhoneConnection } from "./phoneConnection";
 import { GoogleDriveAttachmentBridgeSettings } from "./settings";
 import { SecretStore } from "./secretStore";
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const ABOUT_URL = "https://www.googleapis.com/drive/v3/about";
-const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-export const DRIVE_METADATA_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly";
-export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
-// Full read/write/delete over the whole Drive. Restricted scope — only requested when the user opts
-// in (enableFullDriveAccess), so the plugin can act on files it didn't upload (e.g. delete a
-// picked/searched item). Supersedes drive.readonly, so we drop that one when this is requested.
-export const DRIVE_FULL_SCOPE = "https://www.googleapis.com/auth/drive";
 const TOKEN_REFRESH_SKEW_MS = 60_000;
 const AUTH_TIMEOUT_MS = 120_000;
 
@@ -128,6 +123,30 @@ export class DriveAuthService {
     return email;
   }
 
+  // What a phone needs to use this connection, or null when there is none to share.
+  exportConnection(): PhoneConnection | null {
+    const settings = this.getSettings();
+    const refreshToken = this.readRefreshToken(settings);
+    return refreshToken && settings.clientId && settings.clientSecret
+      ? {
+          clientId: settings.clientId,
+          clientSecret: settings.clientSecret,
+          refreshToken,
+          scopes: settings.grantedScopes,
+          email: settings.accountEmail ?? "your Google account",
+        }
+      : null;
+  }
+
+  // Tries a handed-over connection with Google. Returns the account it really belongs to.
+  async checkConnection({ clientId, clientSecret, refreshToken }: PhoneConnection): Promise<string> {
+    return this.getAccountEmail((await this.refreshAccessToken(refreshToken, clientId, clientSecret)).accessToken);
+  }
+
+  forgetAccessToken(): void {
+    this.cachedAccessToken = null;
+  }
+
   async disconnect(): Promise<void> {
     this.cachedAccessToken = null;
     const settings = this.getSettings();
@@ -148,7 +167,7 @@ export class DriveAuthService {
       throw new Error("Not authenticated. Please connect to Google Drive.");
     }
 
-    if (settings.refreshToken !== null && settings.encryptedRefreshToken === null) {
+    if (settings.refreshToken !== null && settings.encryptedRefreshToken === null && this.secretStore.canEncrypt) {
       this.storeRefreshToken(settings, refreshToken);
       await this.saveSettings();
     }
@@ -219,15 +238,15 @@ export class DriveAuthService {
     return [DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE];
   }
 
-  private waitForLoopbackCode(clientId: string, scopes: string[]): Promise<LoopbackCode> {
+  private async waitForLoopbackCode(clientId: string, scopes: string[]): Promise<LoopbackCode> {
+    const codeVerifier = randomToken(64);
+    const codeChallenge = await pkceChallenge(codeVerifier);
     return new Promise((resolve, reject) => {
       let settled = false;
       let timeoutId: number | null = null;
       const state = randomToken();
-      const codeVerifier = randomToken(64);
-      const codeChallenge = pkceChallenge(codeVerifier);
 
-      const server = createServer((request, response) => {
+      const server = nodeHttp().createServer((request, response) => {
         const requestUrl = new URL(request.url ?? "", "http://127.0.0.1");
         const code = requestUrl.searchParams.get("code");
         const error = requestUrl.searchParams.get("error");
@@ -408,14 +427,14 @@ function getGrantedScopes(explicitScopes: string[], previousScopes: string[], re
   return previousScopes.filter((scope) => requested.has(scope));
 }
 
-function base64url(buffer: Buffer): string {
-  return buffer.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function base64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function randomToken(bytes = 32): string {
-  return base64url(randomBytes(bytes));
+  return base64url(window.crypto.getRandomValues(new Uint8Array(bytes)));
 }
 
-function pkceChallenge(verifier: string): string {
-  return base64url(createHash("sha256").update(verifier).digest());
+async function pkceChallenge(verifier: string): Promise<string> {
+  return base64url(new Uint8Array(await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 }

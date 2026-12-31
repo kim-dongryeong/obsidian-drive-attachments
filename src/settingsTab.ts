@@ -7,6 +7,7 @@ import {
   UPLOAD_TEMPLATE_PRESETS,
 } from "./uploadFolderTemplate";
 import { App, debounce, DropdownComponent, FileSystemAdapter, Notice, PluginSettingTab, Setting, TextComponent } from "obsidian";
+import { ConnectPhoneModal } from "./phoneModals";
 import { PasteJsonCredentialsModal } from "./connectModal";
 import { PanelFolderPickerModal } from "./drivePanelModals";
 import { MY_DRIVE_ROOT, type DrivePanelLocation } from "./drivePanelLocation";
@@ -213,6 +214,18 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
         .addButton((button) => {
           button.setButtonText("Paste JSON").onClick(() => this.openPasteJsonModal());
         });
+    }
+
+    if (this.plugin.auth.isConnected) {
+      new Setting(containerEl)
+        .setName("Connect my phone")
+        .setDesc("See the pictures, videos and PDFs of your notes in Obsidian on your phone or tablet too.")
+        .addButton((button) => button.setButtonText("Connect my phone").onClick(() => {
+          const connection = this.plugin.auth.exportConnection();
+          if (connection) {
+            new ConnectPhoneModal(this.app, connection).open();
+          }
+        }));
     }
 
     const fullDriveStatus = !this.plugin.settings.enableFullDriveAccess

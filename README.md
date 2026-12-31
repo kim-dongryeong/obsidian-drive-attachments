@@ -12,7 +12,7 @@ Drop a file into a note and it uploads to **your own Google Drive**, leaving a c
 
 [![Release](https://img.shields.io/github/v/release/kim-dongryeong/obsidian-drive-attachments?label=version)](https://github.com/kim-dongryeong/obsidian-drive-attachments/releases)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
-![Desktop](https://img.shields.io/badge/for-desktop-lightgrey)
+![Desktop, with previews on phones](https://img.shields.io/badge/for-desktop%2C_previews_on_phones-lightgrey)
 
 ---
 
@@ -67,7 +67,9 @@ Not just uploads — a **full Google Drive file manager built into Obsidian.** B
 
 ![A file’s own note, with its Drive details filled in](docs/media/asset-note.png)
 
-**🧹 Already have a heavy vault?** Open a note and run **Move this note's files to Drive**. It shows you the files first, uploads them and updates the note. If you want, it then moves the copies in your vault to the trash, once Drive has confirmed each upload.
+**🧹 Already have a heavy vault?** Run **Move files from the whole vault to Drive**. It lists the large files your notes use, biggest first, and you choose which ones go. Each file is uploaded and checked, your notes are updated, and only then does the copy in your vault go to the trash. Files used somewhere the plugin can't update, such as a canvas, stay where they are. Changed your mind? **Bring the last moved files back to the vault** undoes it. For a single note, there is **Move this note's files to Drive**.
+
+**📱 See them on your phone too.** Pictures, videos, sound and PDFs from your Drive show in your notes on your phone. In the settings on your computer, click **Connect my phone** and point your phone's camera at the code. Adding files is still done on the computer.
 
 ---
 
@@ -77,7 +79,7 @@ This plugin connects your Obsidian **straight to your own Google Drive** — the
 
 - **Only you can see your files.** Uploads stay private in your Drive, exactly like any other file there. Nothing is ever made public or shared.
 - **No one else is involved.** No account to create, no company server in the middle, no ads, and nothing about you is tracked.
-- **Your sign-in stays on your computer.**
+- **Your sign-in stays on your own devices.** It is on your computer, and on your phone only if you connect it.
 
 ---
 
@@ -86,7 +88,7 @@ This plugin connects your Obsidian **straight to your own Google Drive** — the
 1. **Install** — in Obsidian: **Settings → Community plugins → Browse**, search **Drive Attachments**, then Install and Enable.
 2. **Connect your Google account** — a one-time setup so everything runs through *your* Google. Plan about **10–15 minutes**: you’ll create a free personal Google app by following the step-by-step guide below (it names the exact buttons to click). Once it’s done, you never touch it again.
 
-> **For Obsidian on desktop.** (The secure sign-in it uses isn’t available on phones yet.)
+> **Set it up on a computer.** Your phone can then show the files, once you connect it from the plugin settings on your computer.
 
 <sub>Want beta builds early? You can also install via <a href="https://github.com/TfTHacker/obsidian42-brat">BRAT</a>.</sub>
 
@@ -142,16 +144,19 @@ Everything works without it — search and the sidebar already cover browsing. I
 
 <br>
 
-Your sign-in stays on your own computer — saved only inside your vault at `<vault>/.obsidian/plugins/drive-attachments/data.json`, and never sent anywhere else. It’s yours alone; the only thing to remember is not to share that one file (or sync it anywhere public).
+Your sign-in is saved inside your vault at `<vault>/.obsidian/plugins/drive-attachments/data.json`, and is only ever sent to Google. It’s yours alone; the only thing to remember is not to share that one file (or sync it anywhere public).
 
-**If you sync your vault with git** (e.g. the Obsidian Git plugin), add these two lines to your vault's `.gitignore` so your sign-in and your Drive file index never land in the repository:
+If you connect a phone, the code on your computer's screen hands the same sign-in to the phone, which keeps it outside your vault. Treat that code like a password. If you lose the phone, remove the plugin's access in your [Google account](https://myaccount.google.com/connections) and sign in again on your computer.
+
+**If you sync your vault with git** (e.g. the Obsidian Git plugin), add these three lines to your vault's `.gitignore` so your sign-in and your Drive file index never land in the repository:
 
 ```gitignore
 .obsidian/plugins/drive-attachments/data.json
 .obsidian/plugins/drive-attachments/drive-index.json
+.obsidian/plugins/drive-attachments/file-moves.json
 ```
 
-`data.json` holds your OAuth client credentials (and, on systems without a keychain, your sign-in token), and `drive-index.json` is a local search index that lists your Drive's file names and folders — both belong on your machine, not in a git history. Other sync tools (Obsidian Sync, iCloud) are fine for your own private devices; just don't publish these files.
+`data.json` holds your OAuth client credentials (and, on systems without a keychain, your sign-in token), and `drive-index.json` is a local search index that lists your Drive's file names and folders. `file-moves.json` remembers which files you moved, so they can be brought back. They all belong on your machine, not in a git history. Other sync tools (Obsidian Sync, iCloud) are fine for your own private devices; just don't publish these files.
 
 </details>
 
@@ -179,6 +184,8 @@ Your sign-in stays on your own computer — saved only inside your vault at `<va
 Missing folders are created for you. `{{notename}}` and `{{property:any-name}}` work too. Files you add from the Drive panel still go to the folder open in the panel.
 
 **Files follow their note.** Change `status` from `Studying` to `Annotated`, or move the note to another folder, and the files uploaded from that note move to the matching Drive folder a few seconds later. Links in your notes keep working. Only files uploaded with the current pattern move, from the computer that uploaded them, and a file you have moved yourself in Drive is left alone. Sorting by file type alone never moves anything. To keep files where they were first uploaded, turn off **Organize uploads → Advanced → Move files when the note changes**.
+
+**A video or PDF doesn't open on my phone.** The phone loads files up to 50 MB inside the note. For larger ones, tap the file's name to open it in Google Drive.
 
 **Giving the plugin less access.** Turn on **Only files used with this plugin** in settings and sign in again. Search and the Drive panel then show only files the plugin uploaded or that you picked with Google Picker; the plugin can’t see anything else in your Drive.
 

@@ -660,6 +660,62 @@ button.gdab-choice.is-primary:hover {
   background: var(--background-secondary);
 }
 
+.gdab-drive-preview-audio {
+  display: block;
+  width: 100%;
+  max-width: var(--gdab-preview-max-width, 480px);
+  margin-top: 8px;
+}
+
+/* On phones (src/phonePdf.ts, src/drivePreviewService.ts, src/phoneModals.ts). */
+.gdab-phone-open {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: var(--gdab-preview-max-width, 480px);
+  min-height: 44px;
+  margin-top: 8px;
+}
+
+.gdab-phone-pdf {
+  display: grid;
+  gap: 8px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 8px;
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+}
+
+.gdab-phone-pdf-page {
+  width: 100%;
+  background: #fff;
+}
+
+.gdab-phone-pdf-page canvas {
+  display: block;
+  width: 100%;
+}
+
+.gdab-phone-modal {
+  --dialog-width: 460px;
+}
+
+.gdab-phone-steps {
+  margin-top: 0;
+  padding-inline-start: 20px;
+}
+
+.gdab-phone-code canvas {
+  display: block;
+  width: min(100%, 300px);
+  height: auto;
+  margin: 0 auto;
+  border-radius: var(--radius-m);
+}
+
 /* Bottom-right drag-to-resize grip, revealed on hover. */
 .gdab-drive-preview-handle {
   position: absolute;

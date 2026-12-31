@@ -1,4 +1,5 @@
-import { App, arrayBufferToBase64, MarkdownPostProcessorContext, MarkdownView, Menu, Notice, requestUrl, setIcon, TFile } from "obsidian";
+import { App, arrayBufferToBase64, MarkdownPostProcessorContext, MarkdownView, Menu, Notice, Platform, requestUrl, setIcon, TFile } from "obsidian";
+import { renderPdfPages } from "./phonePdf";
 import { setTrustedSvg } from "./svgUtil";
 import { isSafeHttpUrl, isTrustedGoogleMediaUrl } from "./googleUrlGuard";
 import { DriveAuthService } from "./driveAuthService";
@@ -107,7 +108,11 @@ const MIN_PREVIEW_WIDTH = 120;
 const MIN_PREVIEW_HEIGHT = 160;
 // Keep a few PDF blob URLs alive so a re-render (e.g. after a resize rewrites the note) reuses them
 // instead of re-downloading; evict oldest beyond this. Small because each holds a whole file.
-const MAX_BLOB_ENTRIES = 6;
+const MAX_BLOB_ENTRIES = Platform.isMobile ? 2 : 6;
+// A phone has no local proxy to stream through, so a video or a recording is fetched whole.
+const PHONE_MAX_BYTES = 50 * 1024 * 1024;
+// Above this a phone shows the picture Drive makes, which is large enough for its screen.
+const PHONE_FULL_IMAGE_BYTES = 2 * 1024 * 1024;
 
 interface PreviewFrontmatter {
   drive_id?: unknown;
@@ -188,6 +193,14 @@ export class DrivePreviewService {
     el.addClass("gdab-drive-preview");
     el.removeClass("gdab-drive-preview-has-media");
 
+    if (Platform.isMobile && !this.auth.isConnected) {
+      this.renderCard(el, {
+        title: "This file is in Google Drive",
+        detail: "To see it here, connect this phone in Settings → Drive Attachments.",
+      });
+      return;
+    }
+
     // The fence body is an optional explicit id plus optional options (e.g. `width: 600`). A width
     // caps the rendered preview via a CSS var; without one the stylesheet default (480px) applies.
     const { id, width, height } = parsePreviewBlock(source);
@@ -243,6 +256,11 @@ export class DrivePreviewService {
     const target = resolved;
     this.targetCache.set(target.id, target);
 
+    if (Platform.isMobile && (target.mimeType === "application/pdf" || /^(video|audio)\//.test(target.mimeType))) {
+      await this.renderOnTap(target, el, ctx);
+      return;
+    }
+
     if (target.mimeType === "application/pdf") {
       await this.renderPdf(target, el, ctx);
       return;
@@ -253,11 +271,28 @@ export class DrivePreviewService {
       return;
     }
 
+    if (target.mimeType.startsWith("audio/")) {
+      await this.renderAudio(target, el, ctx);
+      return;
+    }
+
     if (!isBrowserDecodableImage(target.mimeType)) {
       // No detail line — the type icon + filename + actions speak for themselves (HEIC shows a Drive
       // thumbnail, others a card). Saying "no inline preview" is obvious noise.
       await this.renderFallback(el, target, "", ctx);
       return;
+    }
+
+    if (Platform.isMobile && target.thumbnailLink && (target.size ?? 0) > PHONE_FULL_IMAGE_BYTES) {
+      try {
+        const picture = await this.fetchThumbnailDataUrl(target.thumbnailLink.replace(/=s\d+(-[\w-]+)?$/, "=s1600"));
+        this.cacheDataUrl(target.id, picture);
+        el.empty();
+        this.renderImageFrame(el, target, picture, ctx);
+        return;
+      } catch (error) {
+        console.warn("[Drive Attachments] Drive picture for phones failed; loading the file itself.", error);
+      }
     }
 
     if (target.size !== null && target.size > MAX_INLINE_BYTES) {
@@ -359,6 +394,58 @@ export class DrivePreviewService {
       console.warn("[Drive Attachments] Drive PDF fetch failed; using fallback.", error);
       await this.renderFallback(el, target, error instanceof Error ? error.message : String(error), ctx);
     }
+  }
+
+  private async renderAudio(target: PreviewTarget, el: HTMLElement, ctx?: MarkdownPostProcessorContext): Promise<void> {
+    try {
+      const url = await this.mediaProxy.getMediaUrl({ id: target.id, mimeType: target.mimeType });
+      await this.renderFallback(el, target, "", ctx);
+      this.renderAudioPlayer(el, url);
+    } catch (error) {
+      console.warn("[Drive Attachments] Drive audio fetch failed; using fallback.", error);
+      await this.renderFallback(el, target, error instanceof Error ? error.message : String(error), ctx);
+    }
+  }
+
+  private renderAudioPlayer(el: HTMLElement, url: string): HTMLAudioElement {
+    return el.createEl("audio", { cls: "gdab-drive-preview-audio", attr: { src: url, controls: "", preload: "metadata" } });
+  }
+
+  // On a phone a video or a PDF may cost mobile data, so it is fetched when asked for.
+  private async renderOnTap(target: PreviewTarget, el: HTMLElement, ctx?: MarkdownPostProcessorContext): Promise<void> {
+    const tooLarge = target.size !== null && target.size > PHONE_MAX_BYTES;
+    await this.renderFallback(el, target, tooLarge ? "Too large to play here on a phone." : "", ctx);
+    if (tooLarge) {
+      return;
+    }
+    const isPdf = target.mimeType === "application/pdf";
+    const button = el.createEl("button", { cls: "gdab-phone-open" });
+    setIcon(button.createSpan(), isPdf ? "file-text" : "play");
+    const label = button.createSpan({ text: `${isPdf ? "Read here" : "Play here"}${target.size === null ? "" : ` (${formatBytes(target.size)})`}` });
+    button.addEventListener("click", () => {
+      void (async () => {
+        button.disabled = true;
+        label.setText("Loading…");
+        try {
+          if (isPdf) {
+            const data = await this.getMediaBytes(target, "PDF", PHONE_MAX_BYTES);
+            el.empty();
+            await renderPdfPages(el, data);
+            return;
+          }
+          const url = await this.getMediaBlobUrl(target, "File", PHONE_MAX_BYTES, target.mimeType);
+          el.empty();
+          const player = target.mimeType.startsWith("audio/") ? this.renderAudioPlayer(el, url) : this.renderVideoFrame(el, target, url, ctx);
+          player.setAttribute("playsinline", "");
+          player.onerror = () => {
+            void this.renderFallback(el, target, "This phone can't play the file.", ctx);
+          };
+          void player.play().catch(() => undefined);
+        } catch (error) {
+          await this.renderFallback(el, target, error instanceof Error ? error.message : String(error), ctx);
+        }
+      })();
+    });
   }
 
   private async renderVideo(target: PreviewTarget, el: HTMLElement, ctx?: MarkdownPostProcessorContext): Promise<void> {
@@ -894,6 +981,9 @@ export class DrivePreviewService {
     ctx: MarkdownPostProcessorContext | undefined,
     resizeHeight: boolean,
   ): void {
+    if (Platform.isMobile) {
+      return;
+    }
     const handle = frame.createDiv({ cls: "gdab-drive-preview-handle", attr: { "aria-label": "Drag to resize" } });
     let startX = 0;
     let startY = 0;

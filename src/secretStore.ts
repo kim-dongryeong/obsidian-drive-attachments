@@ -18,6 +18,10 @@ interface ElectronModule {
 }
 
 export class SecretStore {
+  get canEncrypt(): boolean {
+    return this.getSafeStorage() !== null;
+  }
+
   store(value: string): StoredSecret {
     const safeStorage = this.getSafeStorage();
     if (!safeStorage) {

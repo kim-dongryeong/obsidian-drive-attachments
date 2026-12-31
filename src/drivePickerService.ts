@@ -1,6 +1,7 @@
 import { Notice } from "obsidian";
-import { createServer, Server } from "http";
-import { randomBytes } from "crypto";
+import type { Server } from "http";
+import { nodeHttp } from "./nodeModules";
+import { randomHex } from "./randomHex";
 import { DrivePickerItem } from "./driveTypes";
 import { getEffectivePickerAppId, GoogleDriveAttachmentBridgeSettings } from "./settings";
 
@@ -73,10 +74,10 @@ export class DrivePickerService {
       // during the 5-minute window and read the token. The nonce also authenticates the /picked
       // callback (otherwise any cross-origin POST could forge the picked file). The Host check stops
       // DNS-rebinding requests, whose Host is the attacker's domain, at the door.
-      const nonce = randomBytes(16).toString("hex");
+      const nonce = randomHex(16);
       let boundPort = 0;
 
-      const server: Server = createServer((request, response) => {
+      const server: Server = nodeHttp().createServer((request, response) => {
         const url = request.url ?? "/";
 
         if (request.headers.host !== `127.0.0.1:${boundPort}`) {

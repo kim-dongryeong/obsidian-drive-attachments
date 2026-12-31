@@ -1,4 +1,6 @@
-import { debounce, EventRef, MarkdownView, Notice, Plugin, TFile } from "obsidian";
+import { debounce, EventRef, MarkdownView, Notice, Platform, Plugin, TFile } from "obsidian";
+import { AcceptConnectionModal, PhoneSettingTab } from "./phoneModals";
+import { decodeConnection, loadConnection, PHONE_CONNECT_ACTION, PhoneConnection, saveConnection } from "./phoneConnection";
 import { DriveAuthService } from "./driveAuthService";
 import { ConnectModal, renderConnectControls } from "./connectModal";
 import { CustomIconPackService } from "./customIconPack";
@@ -84,6 +86,10 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
 
   async onload(): Promise<void> {
     await this.loadSettings();
+    if (Platform.isMobile) {
+      await this.loadOnPhone();
+      return;
+    }
 
     this.auth = new DriveAuthService(
       () => this.settings,
@@ -193,15 +199,7 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
       void this.openDrivePanel();
     });
 
-    // Register the namespaced language AND the legacy generic one (read-compat for pre-rename notes).
-    for (const lang of PREVIEW_LANGS) {
-      this.registerMarkdownCodeBlockProcessor(lang, (source, el, ctx) => this.preview.render(source, el, ctx));
-    }
-    for (const lang of ACTIONS_LANGS) {
-      this.registerMarkdownCodeBlockProcessor(lang, (source, el, ctx) =>
-        this.noteActions.renderActionsBlock(source, el, ctx),
-      );
-    }
+    this.registerPreviewBlocks();
 
     // M5: intercept local-file drops so we can offer "upload to Drive" instead of a vault copy.
     // The handler MUST stay synchronous up to preventDefault (D3) — DropController enforces that,
@@ -584,6 +582,94 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
     );
   }
 
+  private registerPreviewBlocks(): void {
+    // Register the namespaced language AND the legacy generic one (read-compat for pre-rename notes).
+    for (const lang of PREVIEW_LANGS) {
+      this.registerMarkdownCodeBlockProcessor(lang, (source, el, ctx) => this.preview.render(source, el, ctx));
+    }
+    for (const lang of ACTIONS_LANGS) {
+      this.registerMarkdownCodeBlockProcessor(lang, (source, el, ctx) =>
+        this.noteActions.renderActionsBlock(source, el, ctx),
+      );
+    }
+  }
+
+  // On a phone the plugin only shows files. Uploading, the panel and the move stay on the computer.
+  private async loadOnPhone(): Promise<void> {
+    this.applyPhoneConnection(loadConnection(this.app));
+    // The toolbars on a preview appear under a mouse pointer, and their actions belong to the computer.
+    this.settings.imageEmbedNoteHoverIcon = false;
+    this.settings.imageEmbedNoteHoverCaption = false;
+    this.settings.imageEmbedNoteModifierClick = false;
+    this.auth = new DriveAuthService(() => this.settings, () => this.saveSettings());
+    this.picker = new DrivePickerService(() => this.settings);
+    this.metadata = new DriveMetadataService(this.auth);
+    this.mediaProxy = new DriveMediaProxyService(this.auth);
+    this.customIconPack = new CustomIconPackService(
+      this.app.vault.adapter,
+      () => this.settings.customIconPackFolder,
+      this.app.vault.configDir,
+    );
+    await this.customIconPack.reload();
+    this.applyCustomIconSize();
+    this.insert = new InsertService(this.app, this.auth, this.picker, this.metadata, () => this.settings);
+    this.trash = new DriveTrashService(this.auth);
+    this.preview = new DrivePreviewService(
+      this.app,
+      this.auth,
+      this.metadata,
+      this.mediaProxy,
+      this.insert,
+      () => this.settings,
+      () => this.noteActions,
+      (mimeType, name) => this.customIconPack.customIconImgSrc(mimeType, name),
+    );
+    this.noteActions = new DriveNoteActionsService(this.app, this.metadata, this.trash, () => this.settings, (driveId) => {
+      this.preview.invalidate(driveId);
+      this.forceRefreshDrivePreviews();
+    });
+    this.registerPreviewBlocks();
+    this.addSettingTab(new PhoneSettingTab(this.app, this));
+    this.registerObsidianProtocolHandler(PHONE_CONNECT_ACTION, ({ connect }) => {
+      const connection = connect ? decodeConnection(connect) : null;
+      if (connection) {
+        new AcceptConnectionModal(this.app, this, connection).open();
+      } else {
+        new Notice("That code is not complete. Show it again on your computer.");
+      }
+    });
+  }
+
+  async connectPhone(connection: PhoneConnection): Promise<void> {
+    const email = await this.auth.checkConnection(connection);
+    if (email !== connection.email) {
+      throw new Error("the code belongs to a different account than it says");
+    }
+    saveConnection(this.app, connection);
+    this.applyPhoneConnection(connection);
+    this.forceRefreshDrivePreviews();
+  }
+
+  disconnectPhone(): void {
+    saveConnection(this.app, null);
+    this.applyPhoneConnection(null);
+    this.forceRefreshDrivePreviews();
+  }
+
+  // data.json may have come from a computer through sync. Its connection is encrypted for that computer.
+  private applyPhoneConnection(connection: PhoneConnection | null): void {
+    this.auth?.forgetAccessToken();
+    Object.assign(this.settings, {
+      clientId: connection?.clientId ?? "",
+      clientSecret: connection?.clientSecret ?? "",
+      accessToken: null,
+      refreshToken: connection?.refreshToken ?? null,
+      encryptedRefreshToken: null,
+      grantedScopes: connection?.scopes ?? [],
+      accountEmail: connection?.email ?? null,
+    });
+  }
+
   openVaultMove(): void {
     if (this.promptConnectIfNeeded()) {
       new MoveVaultModal(this.app, {
@@ -879,6 +965,10 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
   }
 
   async saveSettings(): Promise<void> {
+    // A phone changes no settings, and writing its connection here would overwrite the computer's.
+    if (Platform.isMobile) {
+      return;
+    }
     await this.saveData(this.settings);
   }
 

@@ -1,10 +1,12 @@
 // Demo build only (see build.mjs): the real Obsidian API, except that every Google request is answered
 // by an in-memory Drive. It lets the real plugin run without an account, for screenshots and UI work.
 const real = require("obsidian");
-const fs = require("fs");
-const path = require("path");
-const http = require("http");
-const crypto = require("crypto");
+// The plain Node lookup, because Obsidian refuses these to plugins while it emulates a phone.
+const node = window.require;
+const fs = node("fs");
+const path = node("path");
+const http = node("http");
+const crypto = node("crypto");
 
 const DIR = __DEMO_FILES__;
 const FOLDER = "application/vnd.google-apps.folder";

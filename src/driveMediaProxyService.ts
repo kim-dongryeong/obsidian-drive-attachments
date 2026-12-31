@@ -1,6 +1,6 @@
-import { randomBytes, timingSafeEqual } from "crypto";
-import { createServer, IncomingMessage, Server, ServerResponse } from "http";
-import { request as httpsRequest } from "https";
+import type { IncomingMessage, Server, ServerResponse } from "http";
+import { nodeHttp, nodeHttps } from "./nodeModules";
+import { randomHex } from "./randomHex";
 import { DriveAuthService } from "./driveAuthService";
 
 const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files";
@@ -62,9 +62,9 @@ export class DriveMediaProxyService {
   }
 
   private startServer(): Promise<MediaProxyServer> {
-    const token = randomBytes(32).toString("hex");
+    const token = randomHex(32);
     return new Promise<MediaProxyServer>((resolve, reject) => {
-      const server = createServer((request, response) => {
+      const server = nodeHttp().createServer((request, response) => {
         void this.handleRequest(request, response, token);
       });
 
@@ -141,7 +141,7 @@ export class DriveMediaProxyService {
         headers.Range = range;
       }
 
-      const upstreamRequest = httpsRequest(
+      const upstreamRequest = nodeHttps().request(
         driveUrl,
         {
           method: clientRequest.method === "HEAD" ? "HEAD" : "GET",
@@ -228,7 +228,11 @@ function tokenMatches(candidate: string | null, token: string): boolean {
   if (!candidate || candidate.length !== token.length) {
     return false;
   }
-  return timingSafeEqual(Buffer.from(candidate), Buffer.from(token));
+  let difference = 0;
+  for (let index = 0; index < token.length; index += 1) {
+    difference |= candidate.charCodeAt(index) ^ token.charCodeAt(index);
+  }
+  return difference === 0;
 }
 
 function sendText(response: ServerResponse, status: number, body: string): void {

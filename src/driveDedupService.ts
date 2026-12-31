@@ -1,4 +1,4 @@
-import { createHash } from "crypto";
+import { nodeCrypto } from "./nodeModules";
 import { App, requestUrl, TFile, type RequestUrlResponse } from "obsidian";
 import { DriveAuthService } from "./driveAuthService";
 import { DriveIndexService } from "./driveIndexService";
@@ -37,7 +37,7 @@ export interface DriveDedupLookupInput {
 }
 
 export function computeMd5Hex(data: ArrayBuffer): string {
-  return createHash("md5").update(Buffer.from(data)).digest("hex");
+  return nodeCrypto().createHash("md5").update(Buffer.from(data)).digest("hex");
 }
 
 // Incremental md5 over an UploadSource, 8 MiB at a time — dedup hashing of a large dropped file no
@@ -46,7 +46,7 @@ export function computeMd5Hex(data: ArrayBuffer): string {
 const MD5_SOURCE_CHUNK_BYTES = 8 * 1024 * 1024;
 
 export async function computeMd5HexFromSource(source: UploadSource): Promise<string> {
-  const hash = createHash("md5");
+  const hash = nodeCrypto().createHash("md5");
   for (let offset = 0; offset < source.size; offset += MD5_SOURCE_CHUNK_BYTES) {
     const end = Math.min(offset + MD5_SOURCE_CHUNK_BYTES, source.size);
     hash.update(Buffer.from(await source.readChunk(offset, end)));
