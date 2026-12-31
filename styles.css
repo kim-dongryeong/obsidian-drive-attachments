@@ -3971,3 +3971,9 @@
   color: var(--text-faint);
   text-align: right;
 }
+
+/* Shown when Google access is limited to files used with the plugin. */
+.gdab-drive-panel-limited-note {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}

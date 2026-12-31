@@ -235,14 +235,15 @@ unit-tested), M10 keyword highlighting, M14's lightbox. What the audit found and
    200 rows per keystroke); extraction seam: `DrivePanelListRenderer` (pairs with T-011 P9).
 4. **Thumbnail fetch concurrency cap** (small semaphore) + per-thumbnail repaint via direct element
    ref instead of a row querySelectorAll.
-5. **GitHub issue #2 (user cnnlisboa, 2026-07-27):** browse/search with only the `drive.file` grant.
-   Today connecting always requests `drive.readonly` as well.
 
-## 0.75.0 — Organize uploads (GitHub issues #1 and #3)
+## 0.75.0 — Organize uploads and least-privilege search (GitHub issues #1–#3)
 
 - **#1:** `uploadFolderTemplate` sorts note uploads (drop, paste, upload command, migrate) into
   subfolders. Pure logic in `uploadFolderTemplate.ts`; find-or-create in `driveFolderService.ts`.
 - **#3:** opt-in `moveUploadsOnPropertyChange` moves a note's uploads when a property in the template
   changes (`uploadRoutingService.ts`). Guards: 5 s settle time, no move on an empty property, only files
   recorded at upload under the same template and base folder, and a hand-moved file is released.
+- **#2:** search and the panel now work with only `drive.file` (`limitToPluginFiles`, or read access left
+  unchecked at consent). The panel opens on Recent there, because folders the plugin didn't create are
+  invisible. Any account/permission change wipes the cached index, on disk too.
 - Unit-tested against an in-memory Drive. **Not yet verified against a live Google account.**

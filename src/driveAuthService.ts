@@ -41,6 +41,8 @@ export class DriveAuthService {
   constructor(
     private readonly getSettings: () => GoogleDriveAttachmentBridgeSettings,
     private readonly saveSettings: () => Promise<void>,
+    // The account or its permissions changed, so anything cached about the old view of Drive is stale.
+    private readonly onAccessChanged: () => void = () => undefined,
   ) {}
 
   // The short-lived access token lives ONLY in memory (never written to data.json). The refresh
@@ -64,12 +66,25 @@ export class DriveAuthService {
 
   get hasDriveSearchScope(): boolean {
     // Any read-capable scope can serve search: drive.readonly is a superset of the legacy
-    // drive.metadata.readonly grant, and full drive is a superset of drive.readonly.
+    // drive.metadata.readonly grant, and full drive is a superset of drive.readonly. With only
+    // drive.file, Drive itself narrows every listing to files used with this plugin (issue #2).
     const granted = this.getSettings().grantedScopes;
     return (
+      granted.includes(DRIVE_FILE_SCOPE) ||
       granted.includes(DRIVE_READONLY_SCOPE) ||
       granted.includes(DRIVE_METADATA_READONLY_SCOPE) ||
       granted.includes(DRIVE_FULL_SCOPE)
+    );
+  }
+
+  // Connected with drive.file only: Drive shows this plugin just the files it uploaded or was handed.
+  get isLimitedToPluginFiles(): boolean {
+    const granted = this.getSettings().grantedScopes;
+    return (
+      this.isConnected &&
+      granted.includes(DRIVE_FILE_SCOPE) &&
+      !granted.includes(DRIVE_METADATA_READONLY_SCOPE) &&
+      !this.hasDriveReadonlyScope
     );
   }
 
@@ -95,6 +110,7 @@ export class DriveAuthService {
 
     const requestedScopes = this.getRequestedScopes();
     const { code, redirectUri, codeVerifier } = await this.waitForLoopbackCode(settings.clientId, requestedScopes);
+    const previousAccess = describeAccess(settings);
     const tokens = await this.exchangeCode(code, settings.clientId, settings.clientSecret, redirectUri, codeVerifier);
     const email = await this.getAccountEmail(tokens.accessToken);
 
@@ -105,6 +121,9 @@ export class DriveAuthService {
     settings.grantedScopes = getGrantedScopes(tokens.grantedScopes, settings.grantedScopes, requestedScopes);
     settings.accountEmail = email;
     await this.saveSettings();
+    if (describeAccess(settings) !== previousAccess) {
+      this.onAccessChanged();
+    }
 
     return email;
   }
@@ -192,7 +211,10 @@ export class DriveAuthService {
     if (this.getSettings().enableFullDriveAccess) {
       return [DRIVE_FILE_SCOPE, DRIVE_FULL_SCOPE];
     }
-    // Always request the full Phase-1 scope set on connect. The search setting is now a
+    if (this.getSettings().limitToPluginFiles) {
+      return [DRIVE_FILE_SCOPE];
+    }
+    // Otherwise request the full Phase-1 scope set on connect. The search setting is now a
     // feature switch only; one consent covers Picker grants, uploads, search, and shared-drive paths.
     return [DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE];
   }
@@ -371,6 +393,10 @@ export class DriveAuthService {
 
     return json.user?.emailAddress ?? "unknown";
   }
+}
+
+function describeAccess(settings: GoogleDriveAttachmentBridgeSettings): string {
+  return JSON.stringify([settings.accountEmail, [...settings.grantedScopes].sort()]);
 }
 
 function getGrantedScopes(explicitScopes: string[], previousScopes: string[], requestedScopes: string[]): string[] {

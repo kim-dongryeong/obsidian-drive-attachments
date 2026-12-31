@@ -233,6 +233,9 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.enableFullDriveAccess)
           .onChange(async (value) => {
             this.plugin.settings.enableFullDriveAccess = value;
+            if (value) {
+              this.plugin.settings.limitToPluginFiles = false;
+            }
             await this.plugin.saveSettings();
             if (this.plugin.auth.isConnected) {
               await this.connectWithStatus(value ? "Applying full Drive access" : "Reducing to standard access");
@@ -252,14 +255,46 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
       fullDriveAccessSetting.descEl.createDiv({ cls: "gdab-setting-status", text: fullDriveStatus });
     }
 
-    // Legacy connections made before Connect requested the read scope need a one-time grant.
-    if (this.plugin.auth.isConnected && !this.plugin.auth.hasDriveReadonlyScope) {
+    new Setting(containerEl)
+      .setName("Only files used with this plugin")
+      .setDesc(
+        "Off by default. Turn this on to give the plugin the least access: search and the Drive panel then show " +
+          "only files it uploaded or that you picked with Google Picker, and it cannot see the rest of your Drive. " +
+          "Changing this asks you to sign in to Google again.",
+      )
+      .addToggle((toggle) => {
+        toggle.setValue(this.plugin.settings.limitToPluginFiles).onChange(async (value) => {
+          const settings = this.plugin.settings;
+          const previous = { limited: settings.limitToPluginFiles, full: settings.enableFullDriveAccess };
+          settings.limitToPluginFiles = value;
+          if (value) {
+            settings.enableFullDriveAccess = false;
+          }
+          await this.plugin.saveSettings();
+          if (this.plugin.auth.isConnected) {
+            await this.connectWithStatus(value ? "Limiting Drive access" : "Granting read access for search");
+            // A cancelled sign-in leaves the old permission in place, so show what is really granted.
+            if (this.plugin.auth.isLimitedToPluginFiles !== value) {
+              settings.limitToPluginFiles = previous.limited;
+              settings.enableFullDriveAccess = previous.full;
+              await this.plugin.saveSettings();
+            }
+          }
+          this.display();
+        });
+      });
+
+    // Read access was left unchecked on Google's consent screen, or this connection predates it.
+    if (
+      this.plugin.auth.isConnected &&
+      !this.plugin.auth.hasDriveReadonlyScope &&
+      !this.plugin.settings.limitToPluginFiles
+    ) {
       new Setting(containerEl)
-        .setName("One more step: grant read access for search")
+        .setName("Search your whole Drive")
         .setDesc(
-          "This legacy connection can upload and insert links, but it lacks the read permission now " +
-            "requested during Connect for search and real shared-drive names. Click “Grant access” and " +
-            "approve it. Nothing changes if you cancel.",
+          "Google hasn't granted this plugin read access, so search and the Drive panel show only files used with " +
+            "the plugin. To cover your whole Drive, click “Grant access” and approve it. Nothing changes if you cancel.",
         )
         .addButton((button) => {
           button
@@ -951,8 +986,10 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Organize uploads")
       .setDesc(
-        "Sort files uploaded from a note into subfolders of the upload folder. Missing folders are created " +
-          "for you. Files already in Drive stay where they are.",
+        `Sort files uploaded from a note into subfolders inside your default upload folder${
+          settings.defaultUploadFolderName ? ` (“${settings.defaultUploadFolderName}”)` : ""
+        }. Note folders are counted from the top of your vault, never from your computer's disk. Missing folders ` +
+          "are created for you, and files already in Drive stay where they are.",
       )
       .addDropdown((dropdown) => {
         presets.forEach(([template, label]) => {
@@ -994,7 +1031,7 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
       exampleEl.setText(
         problem
           ? `⚠️ ${problem} Until this is fixed, files go straight to the upload folder.`
-          : `Example: poster.png dropped into the note “Video Ads/E-Com/Summer”${propertyExample} → ${["Upload folder", ...example, "poster.png"].join(" / ")}`,
+          : `Example: poster.png dropped into the note “Video Ads/E-Com/Summer”${propertyExample} → ${[settings.defaultUploadFolderName || "Upload folder", ...example, "poster.png"].join(" / ")}`,
       );
       moveSetting.settingEl.toggle(!problem && properties.length > 0);
     };

@@ -175,6 +175,9 @@ export interface GoogleDriveAttachmentBridgeSettings {
   // the minimal drive.file scope. Takes effect on the next reconnect, and the user must also allow the
   // scope on their own Google Cloud consent screen. Full Drive = read/write/delete the entire Drive.
   enableFullDriveAccess: boolean;
+  // Request only drive.file on connect: search and browsing then cover just files used with the plugin.
+  // Mutually exclusive with enableFullDriveAccess.
+  limitToPluginFiles: boolean;
   // Routing for pasted images (screenshots etc.). Default "vault" keeps Obsidian's behavior exactly.
   pastedImageDestination: PastedImageDestination;
   // Routing for local files/folders dropped onto the Drive sidebar panel. Drops target the panel's
@@ -298,6 +301,7 @@ export const DEFAULT_SETTINGS: GoogleDriveAttachmentBridgeSettings = {
   iconTheme: "default",
   showServerOnlySearchCommand: false,
   enableFullDriveAccess: false,
+  limitToPluginFiles: false,
   pastedImageDestination: "ask",
   panelDropUpload: "direct",  // drive.google.com uploads immediately; the panel shows an in-panel progress card with Cancel
   panelRowClick: "select",

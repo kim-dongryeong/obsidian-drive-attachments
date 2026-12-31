@@ -70,7 +70,13 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
   async onload(): Promise<void> {
     await this.loadSettings();
 
-    this.auth = new DriveAuthService(() => this.settings, () => this.saveSettings());
+    this.auth = new DriveAuthService(
+      () => this.settings,
+      () => this.saveSettings(),
+      () => {
+        void this.index.reset();
+      },
+    );
     this.picker = new DrivePickerService(() => this.settings);
     this.metadata = new DriveMetadataService(this.auth);
     // Persist the Drive index to a sidecar file (not data.json — a large snapshot would bloat the

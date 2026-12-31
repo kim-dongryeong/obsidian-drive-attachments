@@ -318,6 +318,7 @@ export class DrivePanelView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.registerPanelDropEvents();
+    this.leaveUnlistableRoot();
     this.resetHistory();
     this.render();
     void this.data.loadRoots(false);
@@ -351,6 +352,7 @@ export class DrivePanelView extends ItemView {
   // availability gates as onOpen so disabling/disconnecting immediately replaces the live browser
   // with its CTA, while enabling/reconnecting reloads Drive instead of leaving a stale empty panel.
   refreshAvailability(): void {
+    this.leaveUnlistableRoot();
     this.searchCtl.exitDriveSearch();
     this.searchCtl.resetIndexPromise();
     void this.data.loadRoots(true);
@@ -358,6 +360,17 @@ export class DrivePanelView extends ItemView {
       void this.searchCtl.ensurePanelIndex().catch(() => undefined);
     }
     void this.data.loadCurrentFolder(true);
+  }
+
+  // With drive.file only, Drive hides every folder this plugin didn't create, so the My Drive root looks
+  // empty even when there are uploads deeper down. "Recent" lists all visible files; start there.
+  private leaveUnlistableRoot(): void {
+    if (this.auth.isLimitedToPluginFiles && this.currentLocation.id !== RECENT_ROOT.id) {
+      this.path.splice(0, this.path.length, { ...RECENT_ROOT });
+      this.data.invalidateAll();
+      this.clearSelection(false);
+      this.resetHistory();
+    }
   }
 
   // Theme changes are CSS-only, so settings can repaint an open panel without rebuilding its DOM.
@@ -748,6 +761,12 @@ export class DrivePanelView extends ItemView {
       return;
     }
 
+    if (this.auth.isLimitedToPluginFiles) {
+      contentEl.createDiv({
+        cls: "gdab-drive-panel-limited-note",
+        text: "Limited access: showing only files used with this plugin.",
+      });
+    }
     const searchInput = this.renderPanelToolbar(contentEl);
     const addressInput = this.renderBreadcrumbs(contentEl);
     this.renderPanelFilterChips(contentEl);

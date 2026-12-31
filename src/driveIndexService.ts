@@ -346,6 +346,41 @@ export class DriveIndexService {
     }
   }
 
+  // The account or its permissions changed. Forget everything, on disk too: after narrowing access, the
+  // old snapshot would keep listing the names of files the plugin may no longer see. The next open
+  // builds a fresh index.
+  async reset(): Promise<void> {
+    if (this.loadPromise) {
+      await this.loadPromise.catch(() => undefined);
+    }
+    if (this.persistTimer !== null) {
+      window.clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    this.hydrated = true;
+    this.refreshGeneration += 1;
+    this.items = [];
+    this.folderIndex = [];
+    this.loadedPages = 0;
+    this.capped = false;
+    this.lastLoadedAt = null;
+    this.lastFullLoadAt = null;
+    this.lastError = null;
+    this.changePageToken = null;
+    this.lastSyncFailureRebuildAt = null;
+    try {
+      await this.persistence?.save({
+        schemaVersion: DRIVE_INDEX_SNAPSHOT_SCHEMA,
+        fetchedAt: new Date().toISOString(),
+        startPageToken: null,
+        files: [],
+        folders: [],
+      });
+    } catch (error: unknown) {
+      console.warn("[Drive Attachments] Could not clear the persisted Drive index.", error);
+    }
+  }
+
   hasChangePageToken(): boolean {
     return this.changePageToken !== null;
   }

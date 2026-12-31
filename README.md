@@ -164,7 +164,7 @@ Your sign-in stays on your own computer — saved only inside your vault at `<va
 
 **Choosing where uploads go.** In settings → Default upload folder, click **Choose folder** to browse your Drive, or paste the folder's link straight from drive.google.com. If you haven't chosen one, your first upload asks.
 
-**Sorting uploads into folders.** In settings → Organize uploads, choose how files uploaded from a note are sorted below your upload folder. For `ad.png` dropped into `Video Ads/E-Com/Summer.md`:
+**Sorting uploads into folders.** In settings → Organize uploads, choose how files uploaded from a note are sorted inside your default upload folder. Note folders are counted from the top of your vault, not from your computer’s disk. For `ad.png` dropped into `Video Ads/E-Com/Summer.md`:
 
 | Choice | Pattern | The file goes to |
 |---|---|---|
@@ -177,6 +177,8 @@ Your sign-in stays on your own computer — saved only inside your vault at `<va
 Missing folders are created for you. `{{notename}}` and `{{property:any-name}}` work too. Files you add from the Drive panel still go to the folder open in the panel.
 
 **Moving files when a property changes.** With a property in the pattern, you can also turn on **Move files when the property changes**: change `status` from `Studying` to `Annotated`, and the files uploaded from that note move to `Annotated/` a few seconds later. Links in your notes keep working. It only moves files uploaded with the current pattern, from the computer that uploaded them, and it leaves a file alone once you have moved it yourself in Drive.
+
+**Giving the plugin less access.** Turn on **Only files used with this plugin** in settings and sign in again. Search and the Drive panel then show only files the plugin uploaded or that you picked with Google Picker; the plugin can’t see anything else in your Drive.
 
 **Deleting files the plugin didn’t upload.** By default the plugin can only delete files it created. To let it delete anything in your Drive, grant full Drive access in the plugin settings (and on the Google consent screen) — enable this only if you’re comfortable with that.
 
