@@ -176,7 +176,7 @@ Your sign-in stays on your own computer — saved only inside your vault at `<va
 
 Missing folders are created for you. `{{notename}}` and `{{property:any-name}}` work too. Files you add from the Drive panel still go to the folder open in the panel.
 
-**Moving files when a property changes.** With a property in the pattern, you can also turn on **Move files when the property changes**: change `status` from `Studying` to `Annotated`, and the files uploaded from that note move to `Annotated/` a few seconds later. Links in your notes keep working. It only moves files uploaded with the current pattern, from the computer that uploaded them, and it leaves a file alone once you have moved it yourself in Drive.
+**Files follow their note.** Change `status` from `Studying` to `Annotated`, or move the note to another folder, and the files uploaded from that note move to the matching Drive folder a few seconds later. Links in your notes keep working. Only files uploaded with the current pattern move, from the computer that uploaded them, and a file you have moved yourself in Drive is left alone. Sorting by file type alone never moves anything. To keep files where they were first uploaded, turn off **Organize uploads → Advanced → Move files when the note changes**.
 
 **Giving the plugin less access.** Turn on **Only files used with this plugin** in settings and sign in again. Search and the Drive panel then show only files the plugin uploaded or that you picked with Google Picker; the plugin can’t see anything else in your Drive.
 

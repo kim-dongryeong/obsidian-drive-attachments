@@ -2,10 +2,11 @@ import {
   getTemplateProperties,
   getUploadTemplateProblem,
   resolveUploadFolderSegments,
+  templateFollowsNote,
   UPLOAD_TEMPLATE_CUSTOM_START,
   UPLOAD_TEMPLATE_PRESETS,
 } from "./uploadFolderTemplate";
-import { App, debounce, Notice, PluginSettingTab, Setting } from "obsidian";
+import { App, debounce, DropdownComponent, FileSystemAdapter, Notice, PluginSettingTab, Setting, TextComponent } from "obsidian";
 import { PasteJsonCredentialsModal } from "./connectModal";
 import { PanelFolderPickerModal } from "./drivePanelModals";
 import { MY_DRIVE_ROOT, type DrivePanelLocation } from "./drivePanelLocation";
@@ -512,8 +513,8 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
             }).open();
           });
       });
-    this.appendUploadFolderPath(uploadFolderSetting.descEl);
-    this.renderOrganizeUploads(containerEl);
+    const repaintExample = this.renderOrganizeUploads(containerEl);
+    this.appendUploadFolderPath(uploadFolderSetting.descEl, repaintExample);
 
     // ===================================================================================
     // ADVANCED — behind the expander
@@ -972,7 +973,9 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
   // under its description, so same-named folders are distinguishable. Resolved async so the tab
   // renders instantly; the line is only created once a full path resolves — an unreadable folder
   // or ancestor chain (drive.file 403, offline, deleted folder) simply shows nothing.
-  private renderOrganizeUploads(containerEl: HTMLElement): void {
+  // One block: the choice, its pattern, a worked example with this user's real paths, and the rarely
+  // needed option folded away. Returns a repaint for when the upload folder's full path is known.
+  private renderOrganizeUploads(containerEl: HTMLElement): () => void {
     const settings = this.plugin.settings;
     const presets: Array<[string, string]> = [
       ["", "Off — everything in one folder"],
@@ -981,85 +984,125 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
       [UPLOAD_TEMPLATE_PRESETS.filetype, "By file type"],
       [UPLOAD_TEMPLATE_PRESETS.property, "By the note's status property"],
     ];
-    const isPreset = presets.some(([template]) => template === settings.uploadFolderTemplate);
+    const choiceOf = (template: string) => (presets.some(([preset]) => preset === template) ? template : "custom");
 
-    new Setting(containerEl)
+    const block = containerEl.createDiv({ cls: "gdab-organize-block" });
+    let choice!: DropdownComponent;
+    let pattern!: TextComponent;
+    new Setting(block)
       .setName("Organize uploads")
-      .setDesc(
-        `Sort files uploaded from a note into subfolders inside your default upload folder${
-          settings.defaultUploadFolderName ? ` (“${settings.defaultUploadFolderName}”)` : ""
-        }. Note folders are counted from the top of your vault, never from your computer's disk. Missing folders ` +
-          "are created for you, and files already in Drive stay where they are.",
-      )
+      .setDesc("Sort files uploaded from a note into subfolders of your default upload folder. Missing folders are created for you.")
       .addDropdown((dropdown) => {
+        choice = dropdown;
         presets.forEach(([template, label]) => {
           dropdown.addOption(template, label);
         });
         dropdown
           .addOption("custom", "Custom")
-          .setValue(isPreset ? settings.uploadFolderTemplate : "custom")
+          .setValue(choiceOf(settings.uploadFolderTemplate))
           .onChange(async (value) => {
             settings.uploadFolderTemplate = value === "custom" ? UPLOAD_TEMPLATE_CUSTOM_START : value;
+            pattern.setValue(settings.uploadFolderTemplate);
+            details.toggle(settings.uploadFolderTemplate !== "");
+            update();
             await this.plugin.saveSettings();
-            this.redisplayPreservingScroll();
           });
       });
 
-    if (!settings.uploadFolderTemplate) {
-      return;
-    }
-
-    const patternSetting = new Setting(containerEl)
+    const details = block.createDiv({ cls: "gdab-organize-uploads" });
+    details.toggle(settings.uploadFolderTemplate !== "");
+    new Setting(details)
       .setName("Folder pattern")
       .setDesc(
-        "Placeholders: {{folderpath}}, {{rootfolder}}, {{notename}}, {{filetype}}, and {{property:name}} for " +
-          "any property of the note. Use / between folders.",
-      );
-    const exampleEl = patternSetting.descEl.createDiv();
+        "Filled in by your choice above; edit it to make your own. You can use {{folderpath}}, {{rootfolder}}, " +
+          "{{notename}}, {{filetype}} and {{property:name}}, with / between folders.",
+      )
+      .addText((text) => {
+        pattern = text;
+        text.setValue(settings.uploadFolderTemplate).onChange(async (value) => {
+          settings.uploadFolderTemplate = value.trim();
+          choice.setValue(choiceOf(settings.uploadFolderTemplate));
+          update();
+          await this.plugin.saveSettings();
+        });
+      });
+
+    const exampleEl = details.createDiv({ cls: "gdab-organize-example" });
+    const advanced = details.createEl("details", { cls: "gdab-organize-advanced" });
+    advanced.createEl("summary", { text: "Advanced" });
+    const follow = new Setting(advanced)
+      .setName("Move files when the note changes")
+      .addToggle((toggle) => {
+        toggle.setValue(settings.moveUploadsWithNote).onChange(async (value) => {
+          settings.moveUploadsWithNote = value;
+          await this.plugin.saveSettings();
+        });
+      });
+
     const update = () => {
       const template = settings.uploadFolderTemplate;
       const problem = getUploadTemplateProblem(template);
       const properties = getTemplateProperties(template);
-      const example = resolveUploadFolderSegments(template, {
-        notePath: "Video Ads/E-Com/Summer.md",
-        fileName: "poster.png",
-        frontmatter: Object.fromEntries(properties.map((name) => [name, "Studying"])),
-      });
-      // Say where "Studying" comes from; without this the example looks unrelated to the note.
-      const propertyExample =
-        properties.length > 0 ? `, whose properties say ${properties.map((name) => `“${name}: Studying”`).join(" and ")}` : "";
-      exampleEl.setText(
-        problem
-          ? `⚠️ ${problem} Until this is fixed, files go straight to the upload folder.`
-          : `Example: poster.png dropped into the note “Video Ads/E-Com/Summer”${propertyExample} → ${[settings.defaultUploadFolderName || "Upload folder", ...example, "poster.png"].join(" / ")}`,
-      );
-      moveSetting.settingEl.toggle(!problem && properties.length > 0);
-    };
-    patternSetting.addText((text) => {
-      text.setValue(settings.uploadFolderTemplate).onChange(async (value) => {
-        settings.uploadFolderTemplate = value.trim();
-        update();
-        await this.plugin.saveSettings();
-      });
-    });
+      exampleEl.empty();
+      advanced.toggle(!problem && templateFollowsNote(template));
+      if (problem) {
+        exampleEl.setText(`⚠️ ${problem} Until this is fixed, files go straight to the upload folder.`);
+        return;
+      }
 
-    const moveSetting = new Setting(containerEl)
-      .setName("Move files when the property changes")
-      .setDesc(
-        "Example: change status from Studying to Annotated, and the files uploaded from that note move to the " +
-          "Annotated folder a few seconds later. Links keep working. Only files uploaded with this pattern move, " +
-          "and a file you moved yourself in Drive is left alone.",
-      )
-      .addToggle((toggle) => {
-        toggle.setValue(settings.moveUploadsOnPropertyChange).onChange(async (value) => {
-          settings.moveUploadsOnPropertyChange = value;
-          await this.plugin.saveSettings();
+      const adapter = this.app.vault.adapter;
+      const vaultPath = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : this.app.vault.getName();
+      const uploadPath =
+        this.uploadFolderPathCache.get(settings.defaultUploadFolderId) ||
+        settings.defaultUploadFolderName ||
+        "Your upload folder";
+      const notePath = "Video Ads/E-Com/Golli Ads.md";
+      const resolve = (path: string, value: string) =>
+        resolveUploadFolderSegments(template, {
+          notePath: path,
+          fileName: "poster.png",
+          frontmatter: Object.fromEntries(properties.map((name) => [name, value])),
         });
-      });
+      // The bold part is what the pattern contributes; the rest is the fixed vault or upload folder.
+      const addRow = (label: string, before: string, varying: string, after: string) => {
+        const row = exampleEl.createDiv({ cls: "gdab-organize-example-row" });
+        row.createDiv({ cls: "gdab-organize-example-label", text: label });
+        const value = row.createDiv({ cls: "gdab-organize-example-path" });
+        value.appendText(before);
+        value.createEl("strong", { text: varying });
+        value.appendText(varying ? after : after.replace(/^\//, ""));
+      };
+      exampleEl.createDiv({ cls: "gdab-organize-example-title", text: "Example: drop poster.png into this note" });
+      addRow("Note on this computer", `${vaultPath}/`, "Video Ads/E-Com", "/Golli Ads.md");
+      if (properties.length > 0) {
+        addRow("Property in the note", "", properties.map((name) => `${name}: Studying`).join(", "), "");
+      }
+      addRow("File in Drive", `${uploadPath}/`, resolve(notePath, "Studying").join("/"), "/poster.png");
+
+      let change = "rename the note to “Summer Ads”";
+      let after = resolve("Video Ads/E-Com/Summer Ads.md", "Studying");
+      if (properties.length > 0) {
+        change = `change ${properties[0]} to “Annotated”`;
+        after = resolveUploadFolderSegments(template, {
+          notePath,
+          fileName: "poster.png",
+          frontmatter: Object.fromEntries(properties.map((name, index) => [name, index === 0 ? "Annotated" : "Studying"])),
+        });
+      } else if (/\{\{\s*(folderpath|rootfolder)\s*\}\}/i.test(template)) {
+        change = "move the note to the folder “Archive/2026”";
+        after = resolve("Archive/2026/Golli Ads.md", "Studying");
+      }
+      follow.setDesc(
+        `Example: ${change}, and a few seconds later poster.png moves to ${[uploadPath, ...after].join("/")}/. ` +
+          "Links keep working. Only files uploaded with the current pattern move, and a file you moved yourself " +
+          "in Drive is left alone. Turn this off to keep files where they were first uploaded.",
+      );
+    };
     update();
+    return update;
   }
 
-  private appendUploadFolderPath(descEl: HTMLElement): void {
+  private appendUploadFolderPath(descEl: HTMLElement, onResolved: () => void): void {
     const folderId = this.plugin.settings.defaultUploadFolderId;
     if (!folderId || !this.plugin.auth.isConnected) {
       return;
@@ -1087,6 +1130,7 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
         const folderPath = `${ancestorPath}/${metadata.name}`;
         this.uploadFolderPathCache.set(folderId, folderPath);
         descEl.createDiv({ cls: "gdab-upload-folder-path", text: `✅ ${folderPath}` });
+        onResolved();
       } catch {
         // Best-effort only — leave the description as-is when the lookup fails.
       }

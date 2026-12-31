@@ -73,14 +73,31 @@ export function getTemplateProperties(template: string): string[] {
     .filter((name): name is string => name !== null);
 }
 
-// The current value of every property the template uses. `signature` changes exactly when one of them
-// does; `complete` is false while any is empty (e.g. half-edited), when moving files would be a guess.
-export function readTemplateProperties(
+// True when the destination depends on the note (its folder, name or properties). False when it depends
+// only on the file, e.g. {{filetype}}: then nothing done to the note can change where the file belongs.
+export function templateFollowsNote(template: string): boolean {
+  return Array.from(template.matchAll(TOKEN_PATTERN)).some((match) => match[1].toLowerCase() !== "filetype");
+}
+
+// The current value of everything the template reads from the note. `signature` changes exactly when one
+// of them does; `complete` is false while a property is empty (e.g. half-edited), when moving files would
+// be a guess. An empty folder is fine: that is simply a note at the top of the vault.
+export function readTemplateInputs(
   template: string,
+  notePath: string,
   frontmatter: Record<string, unknown> | null | undefined,
 ): { signature: string; complete: boolean } {
-  const values = getTemplateProperties(template).map((name) => toFolderName(getPropertyText(frontmatter, name)));
-  return { signature: JSON.stringify(values), complete: values.every((value) => value !== "") };
+  const context = { notePath, fileName: "", frontmatter };
+  const values = Array.from(template.matchAll(TOKEN_PATTERN))
+    .filter((match) => match[1].toLowerCase() !== "filetype")
+    .map((match) => ({
+      isProperty: getPropertyName(match[1]) !== null,
+      value: resolveUploadFolderSegments(match[0], context).join("/"),
+    }));
+  return {
+    signature: JSON.stringify(values.map(({ value }) => value)),
+    complete: values.every(({ isProperty, value }) => !isProperty || value !== ""),
+  };
 }
 
 function getPropertyName(token: string): string | null {

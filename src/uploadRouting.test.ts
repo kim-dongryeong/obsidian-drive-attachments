@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DriveFolderService, type DriveFolderApi } from "./driveFolderService";
-import { getUploadTemplateProblem, readTemplateProperties, resolveUploadFolderSegments } from "./uploadFolderTemplate";
+import { getUploadTemplateProblem, readTemplateInputs, resolveUploadFolderSegments } from "./uploadFolderTemplate";
 import { UploadRoutingService, type RoutedUpload } from "./uploadRoutingService";
 
 const NOTE = "Video Ads/E-Com/Golli Ads.md";
@@ -45,8 +45,8 @@ describe("upload folder template", () => {
   });
 
   it("marks a half-filled property set incomplete", () => {
-    expect(readTemplateProperties("{{property:a}}/{{property:b}}", { a: "x" }).complete).toBe(false);
-    expect(readTemplateProperties("{{property:a}}", { a: 0 }).complete).toBe(true);
+    expect(readTemplateInputs("{{property:a}}/{{property:b}}", NOTE, { a: "x" }).complete).toBe(false);
+    expect(readTemplateInputs("{{property:a}}", NOTE, { a: 0 }).complete).toBe(true);
   });
 });
 
@@ -137,7 +137,7 @@ describe("UploadRoutingService", () => {
     const drive = new FakeDrive();
     const settings = {
       uploadFolderTemplate: template,
-      moveUploadsOnPropertyChange: true,
+      moveUploadsWithNote: true,
       defaultUploadFolderId: "base",
       routedUploads: {} as Record<string, RoutedUpload>,
     };
@@ -198,7 +198,7 @@ describe("UploadRoutingService", () => {
     t.notes[NOTE] = { status: "" };
     t.service.noteChanged(NOTE);
     await t.settle();
-    t.settings.moveUploadsOnPropertyChange = false;
+    t.settings.moveUploadsWithNote = false;
     t.notes[NOTE] = { status: "Annotated" };
     t.service.noteChanged(NOTE);
     await t.settle();
@@ -268,7 +268,42 @@ describe("UploadRoutingService", () => {
     expect(t.messages).toHaveLength(2);
   });
 
-  it("changes nothing when the feature is off, and keeps no records without a property", async () => {
+  it("follows the note to another folder, with no property involved", async () => {
+    const t = setUp("{{folderpath}}");
+    t.notes[NOTE] = null;
+    await t.upload();
+    expect(t.folderOf()).toBe("E-Com");
+    await t.service.noteRenamed(NOTE, "Archive/Golli Ads.md");
+    await t.settle();
+    expect(t.folderOf()).toBe("Archive");
+    await t.service.noteRenamed("Archive/Golli Ads.md", "Golli Ads.md");
+    await t.settle();
+    expect(t.folderOf()).toBe("Uploads");
+  });
+
+  it("does not move for a rename that leaves the destination alone", async () => {
+    const t = setUp("{{rootfolder}}");
+    await t.upload();
+    await t.service.noteRenamed(NOTE, "Video Ads/Other/New name.md");
+    await t.settle();
+    expect(t.moveFile).not.toHaveBeenCalled();
+  });
+
+  it("moves every note's files in one pass when a whole folder is renamed", async () => {
+    const t = setUp("{{folderpath}}");
+    await t.upload("one");
+    await t.upload("two");
+    t.settings.routedUploads = {
+      ...t.settings.routedUploads,
+      two: { ...t.settings.routedUploads.two, notePath: "Video Ads/E-Com/Second.md" },
+    };
+    await t.service.noteRenamed("Video Ads", "Ads");
+    await t.settle();
+    expect(t.moveFile).toHaveBeenCalledTimes(2);
+    expect(t.messages).toEqual(["Moved 2 files to “Ads/E-Com” in Drive."]);
+  });
+
+  it("changes nothing when the feature is off, and keeps no records for file-type-only patterns", async () => {
     const off = setUp("");
     expect(await off.service.route("base", NOTE, "a.png", "image/png")).toEqual({ folderId: "base", record: null });
     const byType = setUp("{{filetype}}");

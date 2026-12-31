@@ -228,8 +228,8 @@ export interface GoogleDriveAttachmentBridgeSettings {
   // "Organize uploads": folder template below the default upload folder, e.g. "{{folderpath}}".
   // Empty = off (everything lands directly in the upload folder).
   uploadFolderTemplate: string;
-  // Opt-in: when a property used by the template changes, move the files uploaded from that note.
-  moveUploadsOnPropertyChange: boolean;
+  // When the note's folder, name or a property used by the template changes, move its uploads to match.
+  moveUploadsWithNote: boolean;
   // Drive file id → where a property-based template put it. Always replaced, never mutated in place.
   routedUploads: Record<string, RoutedUpload>;
 }
@@ -324,6 +324,6 @@ export const DEFAULT_SETTINGS: GoogleDriveAttachmentBridgeSettings = {
   defaultUploadFolderId: "",
   defaultUploadFolderName: "",
   uploadFolderTemplate: "",
-  moveUploadsOnPropertyChange: false,
+  moveUploadsWithNote: true,
   routedUploads: {},
 };

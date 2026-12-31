@@ -240,8 +240,8 @@ unit-tested), M10 keyword highlighting, M14's lightbox. What the audit found and
 
 - **#1:** `uploadFolderTemplate` sorts note uploads (drop, paste, upload command, migrate) into
   subfolders. Pure logic in `uploadFolderTemplate.ts`; find-or-create in `driveFolderService.ts`.
-- **#3:** opt-in `moveUploadsOnPropertyChange` moves a note's uploads when a property in the template
-  changes (`uploadRoutingService.ts`). Guards: 5 s settle time, no move on an empty property, only files
+- **#3:** `moveUploadsWithNote` (on by default; the feature itself is off until a pattern is chosen) moves
+  a note's uploads when its folder, name or a property in the template changes (`uploadRoutingService.ts`). Guards: 5 s settle time, no move on an empty property, only files
   recorded at upload under the same template and base folder, and a hand-moved file is released.
 - **#2:** search and the panel now work with only `drive.file` (`limitToPluginFiles`, or read access left
   unchecked at consent). The panel opens on Recent there, because folders the plugin didn't create are

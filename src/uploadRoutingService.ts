@@ -2,12 +2,13 @@ import type { DriveFolderService } from "./driveFolderService";
 import {
   getTemplateProperties,
   getUploadTemplateProblem,
-  readTemplateProperties,
+  readTemplateInputs,
   resolveUploadFolderSegments,
+  templateFollowsNote,
 } from "./uploadFolderTemplate";
 
-// One file this plugin uploaded through a property-based template: what is needed to follow a later
-// property change, and to recognise that someone moved the file by hand in the meantime.
+// One file this plugin uploaded through a template that depends on the note: what is needed to follow a
+// later change to the note, and to recognise that someone moved the file by hand in the meantime.
 export interface RoutedUpload {
   notePath: string;
   fileName: string;
@@ -25,7 +26,7 @@ export interface UploadRoute {
 
 interface RoutingSettings {
   uploadFolderTemplate: string;
-  moveUploadsOnPropertyChange: boolean;
+  moveUploadsWithNote: boolean;
   defaultUploadFolderId: string;
   routedUploads: Record<string, RoutedUpload>;
 }
@@ -42,11 +43,13 @@ export interface UploadRoutingDeps {
 }
 
 // Wait until typing has settled, so "Anno" on the way to "Annotated" never becomes a Drive folder.
-const PROPERTY_SETTLE_MS = 5000;
+const NOTE_SETTLE_MS = 5000;
 const FAILED_MOVE_RETRY_MS = 10 * 60 * 1000;
 
 export class UploadRoutingService {
-  private readonly timers = new Map<string, number>();
+  // One shared timer, so moving a folder with many notes ends in one pass and one message.
+  private readonly changedNotes = new Set<string>();
+  private timer: number | null = null;
   private readonly failures = new Map<string, { signature: string; at: number }>();
   private queue: Promise<void> = Promise.resolve();
 
@@ -67,10 +70,10 @@ export class UploadRoutingService {
     const segments = resolveUploadFolderSegments(template, { notePath, fileName, mimeType, frontmatter });
     try {
       const folderId = await this.deps.folders.ensurePath(baseFolderId, segments);
-      if (getTemplateProperties(template).length === 0) {
+      if (!templateFollowsNote(template)) {
         return { folderId, record: null };
       }
-      const { signature } = readTemplateProperties(template, frontmatter);
+      const { signature } = readTemplateInputs(template, notePath, frontmatter);
       return { folderId, record: { notePath, fileName, mimeType, template, baseFolderId, folderId, signature } };
     } catch (error) {
       console.warn("[Drive Attachments] Could not prepare the upload subfolder.", error);
@@ -90,27 +93,29 @@ export class UploadRoutingService {
     } catch (error) {
       console.warn("[Drive Attachments] Could not save where the upload was sorted.", error);
     }
-    // The property may have changed while the upload was running.
+    // The note may have changed while the upload was running.
     this.noteChanged(route.record.notePath);
   }
 
   noteChanged(notePath: string): void {
-    if (!this.deps.getSettings().moveUploadsOnPropertyChange || !this.hasPendingMove(notePath)) {
+    if (!this.deps.getSettings().moveUploadsWithNote || !this.hasPendingMove(notePath)) {
       return;
     }
-    window.clearTimeout(this.timers.get(notePath));
-    this.timers.set(
-      notePath,
-      window.setTimeout(() => {
-        this.timers.delete(notePath);
-        this.queue = this.queue.then(() => this.syncNote(notePath)).catch((error) => {
-          console.warn("[Drive Attachments] Property-based move failed.", error);
-        });
-      }, PROPERTY_SETTLE_MS),
-    );
+    this.changedNotes.add(notePath);
+    if (this.timer !== null) {
+      window.clearTimeout(this.timer);
+    }
+    this.timer = window.setTimeout(() => {
+      this.timer = null;
+      const paths = [...this.changedNotes];
+      this.changedNotes.clear();
+      this.queue = this.queue.then(() => this.syncNotes(paths)).catch((error) => {
+        console.warn("[Drive Attachments] Moving uploads with their note failed.", error);
+      });
+    }, NOTE_SETTLE_MS);
   }
 
-  // Properties edited while Obsidian was closed (or synced from a phone) raise no change event here.
+  // Notes edited or moved while Obsidian was closed (or synced from a phone) raise no change event here.
   checkAllNotes(): void {
     new Set(Object.values(this.deps.getSettings().routedUploads).map((record) => record.notePath)).forEach((path) =>
       this.noteChanged(path),
@@ -126,6 +131,7 @@ export class UploadRoutingService {
       }
     }
     await this.updateRecords(changes);
+    new Set(Object.values(changes).map((record) => record.notePath)).forEach((path) => this.noteChanged(path));
   }
 
   async noteDeleted(path: string): Promise<void> {
@@ -139,63 +145,66 @@ export class UploadRoutingService {
   }
 
   dispose(): void {
-    this.timers.forEach((timer) => window.clearTimeout(timer));
-    this.timers.clear();
+    if (this.timer !== null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.changedNotes.clear();
   }
 
-  // Exposed for tests; normal callers go through noteChanged().
-  async syncNote(notePath: string): Promise<void> {
-    const settings = this.deps.getSettings();
-    if (!settings.moveUploadsOnPropertyChange || !this.deps.isConnected()) {
+  private async syncNotes(notePaths: string[]): Promise<void> {
+    if (!this.deps.getSettings().moveUploadsWithNote || !this.deps.isConnected()) {
       return;
     }
-    const changes: Record<string, RoutedUpload | null> = {};
-    const moved: string[] = [];
-    let destination = "";
-    let failure: string | null = null;
-
-    for (const [id, record] of this.pendingRecords(notePath)) {
-      const frontmatter = this.deps.getFrontmatter(notePath);
-      const { signature } = readTemplateProperties(record.template, frontmatter);
+    const moved: Array<{ name: string; destination: string }> = [];
+    const failed: string[] = [];
+    for (const [id, record] of notePaths.flatMap((path) => this.pendingRecords(path))) {
+      const frontmatter = this.deps.getFrontmatter(record.notePath);
+      const { signature } = readTemplateInputs(record.template, record.notePath, frontmatter);
       try {
-        const location = await this.deps.folders.getLocation(id);
-        if (!location || location.trashed) {
-          changes[id] = null;
-          continue;
-        }
-        if (!location.parents.includes(record.folderId)) {
-          // Moved by hand (or by another computer): the user's placement wins from now on.
-          changes[id] = null;
-          continue;
-        }
-        const segments = resolveUploadFolderSegments(record.template, { ...record, frontmatter });
-        const folderId = await this.deps.folders.ensurePath(record.baseFolderId, segments);
-        if (folderId !== record.folderId) {
-          await this.deps.moveFile(id, folderId, record.folderId);
-          moved.push(location.name || record.fileName);
-          destination = segments.join("/");
-        }
-        changes[id] = { ...record, folderId, signature };
+        const next = await this.moveRecord(id, record, frontmatter, signature, moved);
+        // A rename or delete of the note while the move was running wins over the path read above.
+        const live = this.deps.getSettings().routedUploads[id];
+        await this.updateRecords({ [id]: next && live ? { ...next, notePath: live.notePath } : null });
         this.failures.delete(id);
       } catch (error) {
         this.failures.set(id, { signature, at: Date.now() });
-        failure = `Couldn't move ${record.fileName} in Drive: ${error instanceof Error ? error.message : String(error)}`;
+        failed.push(`${record.fileName}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
 
-    // A rename (or delete) of the note while the move was running wins over the path captured above.
-    for (const [id, record] of Object.entries(changes)) {
-      const live = this.deps.getSettings().routedUploads[id];
-      changes[id] = record && live ? { ...record, notePath: live.notePath } : null;
-    }
-    await this.updateRecords(changes);
+    const destinations = new Set(moved.map(({ destination }) => destination));
     if (moved.length > 0) {
-      const what = moved.length === 1 ? moved[0] : `${moved.length} files`;
-      this.deps.notify(`Moved ${what} to “${destination}” in Drive.`);
+      const what = moved.length === 1 ? moved[0].name : `${moved.length} files`;
+      const where = destinations.size === 1 ? `to “${moved[0].destination}”` : "to match their notes";
+      this.deps.notify(`Moved ${what} ${where} in Drive.`);
     }
-    if (failure) {
-      this.deps.notify(failure);
+    if (failed.length > 0) {
+      const more = failed.length > 1 ? ` (and ${failed.length - 1} more)` : "";
+      this.deps.notify(`Couldn't move ${failed[0]}${more}`);
     }
+  }
+
+  // Returns the updated record, or null when this file should no longer be followed.
+  private async moveRecord(
+    id: string,
+    record: RoutedUpload,
+    frontmatter: Record<string, unknown> | null | undefined,
+    signature: string,
+    moved: Array<{ name: string; destination: string }>,
+  ): Promise<RoutedUpload | null> {
+    const location = await this.deps.folders.getLocation(id);
+    // Not where we put it: moved by hand (or by another computer), so that placement wins from now on.
+    if (!location || location.trashed || !location.parents.includes(record.folderId)) {
+      return null;
+    }
+    const segments = resolveUploadFolderSegments(record.template, { ...record, frontmatter });
+    const folderId = await this.deps.folders.ensurePath(record.baseFolderId, segments);
+    if (folderId !== record.folderId) {
+      await this.deps.moveFile(id, folderId, record.folderId);
+      moved.push({ name: location.name || record.fileName, destination: segments.join("/") || "the upload folder" });
+    }
+    return { ...record, folderId, signature };
   }
 
   private hasPendingMove(notePath: string): boolean {
@@ -216,11 +225,11 @@ export class UploadRoutingService {
       return [];
     }
     const frontmatter = this.deps.getFrontmatter(notePath);
-    if (!frontmatter) {
-      return [];
+    if (frontmatter === undefined && getTemplateProperties(settings.uploadFolderTemplate).length > 0) {
+      return []; // not indexed yet
     }
     return records.filter(([id, record]) => {
-      const { signature, complete } = readTemplateProperties(record.template, frontmatter);
+      const { signature, complete } = readTemplateInputs(record.template, notePath, frontmatter);
       const failed = this.failures.get(id);
       const recentlyFailed = failed?.signature === signature && Date.now() - failed.at < FAILED_MOVE_RETRY_MS;
       return complete && signature !== record.signature && !recentlyFailed;

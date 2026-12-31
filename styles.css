@@ -3977,3 +3977,57 @@
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
 }
+
+/* Organize uploads: one card holding the choice, its pattern, an example and the advanced option. The
+   card look moves from the individual rows to the wrapper. */
+.gdab-organize-block {
+  margin-bottom: var(--size-4-2);
+  border-radius: var(--setting-items-radius, var(--radius-m));
+  background: var(--setting-items-background, transparent);
+}
+.gdab-organize-block .setting-item {
+  margin: 0;
+  border: none;
+  background: transparent;
+}
+.gdab-organize-uploads {
+  margin-inline: var(--size-4-4);
+  padding-bottom: var(--size-4-4);
+}
+.gdab-organize-uploads .setting-item {
+  padding-inline: 0;
+}
+.gdab-organize-example {
+  padding: var(--size-4-3);
+  border-radius: var(--radius-m);
+  background: var(--background-modifier-hover);
+  font-size: var(--font-ui-smaller);
+}
+.gdab-organize-example-title {
+  margin-bottom: var(--size-4-2);
+  font-weight: var(--font-semibold);
+}
+.gdab-organize-example-row {
+  display: grid;
+  grid-template-columns: 11em minmax(0, 1fr);
+  gap: var(--size-4-2);
+  padding: var(--size-2-1) 0;
+}
+.gdab-organize-example-label {
+  color: var(--text-muted);
+}
+.gdab-organize-example-path {
+  font-family: var(--font-monospace);
+  overflow-wrap: anywhere;
+}
+.gdab-organize-example-path strong {
+  color: var(--text-accent);
+}
+.gdab-organize-advanced {
+  margin-top: var(--size-4-3);
+}
+.gdab-organize-advanced > summary {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  cursor: pointer;
+}
