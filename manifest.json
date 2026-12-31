@@ -3,7 +3,7 @@
 	"name": "Drive Attachments",
 	"version": "0.76.0",
 	"minAppVersion": "1.7.2",
-	"description": "Search Google Drive and insert durable Drive-link notes, and upload dropped files to Drive instead of the vault — with content-hash dedup.",
+	"description": "Drop photos, videos and PDFs into a note and they go to your own Google Drive. The note keeps a small link with a preview, so your vault stays light.",
 	"author": "Kim Dongryeong",
 	"authorUrl": "https://github.com/kim-dongryeong",
 	"isDesktopOnly": true
