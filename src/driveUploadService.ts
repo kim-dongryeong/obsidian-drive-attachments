@@ -53,6 +53,9 @@ export interface DriveUploadInput {
   source: UploadSource;
   parentFolderId?: string;
   allowRootFallback?: boolean;
+  // Called with the share of the file Drive has stored, after each part. Files small enough to go in one
+  // request never report.
+  onProgress?: (fraction: number) => void;
 }
 
 export interface DriveUploadResult {
@@ -161,6 +164,7 @@ export class DriveUploadService {
 
     const totalBytes = input.source.size;
     let offset = 0;
+    input.onProgress?.(0);
     let lastResponse = sessionResponse;
     while (offset < totalBytes) {
       const nextOffset = Math.min(offset + RESUMABLE_UPLOAD_CHUNK_BYTES, totalBytes);
@@ -203,6 +207,7 @@ export class DriveUploadService {
           throw new Error("Google Drive resumable upload stalled: the last chunk was not acknowledged.");
         }
         offset = resumeFrom;
+        input.onProgress?.(offset / totalBytes);
         continue;
       }
 

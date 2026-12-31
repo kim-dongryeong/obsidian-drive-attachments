@@ -180,6 +180,8 @@ export interface GoogleDriveAttachmentBridgeSettings {
   limitToPluginFiles: boolean;
   // Routing for pasted images (screenshots etc.). Default "vault" keeps Obsidian's behavior exactly.
   pastedImageDestination: PastedImageDestination;
+  // The same choice for files dropped onto a note.
+  droppedFileDestination: PastedImageDestination;
   // Routing for local files/folders dropped onto the Drive sidebar panel. Drops target the panel's
   // current Drive folder, not the default upload folder used by editor drops/pastes.
   panelDropUpload: PanelDropUploadMode;
@@ -303,6 +305,7 @@ export const DEFAULT_SETTINGS: GoogleDriveAttachmentBridgeSettings = {
   enableFullDriveAccess: false,
   limitToPluginFiles: false,
   pastedImageDestination: "ask",
+  droppedFileDestination: "ask",
   panelDropUpload: "direct",  // drive.google.com uploads immediately; the panel shows an in-panel progress card with Cancel
   panelRowClick: "select",
   panelOpenFolder: "double",

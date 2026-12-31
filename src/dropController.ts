@@ -1,5 +1,6 @@
 import type { UploadRoutingService } from "./uploadRoutingService";
-import { App, ButtonComponent, Editor, EditorPosition, MarkdownFileInfo, MarkdownView, Modal, Notice } from "obsidian";
+import { App, Editor, EditorPosition, MarkdownFileInfo, MarkdownView, Modal, Notice, setIcon, Setting } from "obsidian";
+import { renderFileCard } from "./fileCard";
 import { askDriveDedupAction } from "./driveDedupModal";
 import { computeMd5HexFromSource, DriveDedupHit, DriveDedupService } from "./driveDedupService";
 import { DriveMetadataService } from "./driveMetadataService";
@@ -10,12 +11,11 @@ import {
   parseDrivePanelDragItems,
 } from "./driveTypes";
 import { InsertService } from "./insertService";
+import { fitBlock } from "./blockInsert";
+import { formatBytes } from "./byteFormat";
+import { makeUploadPlaceholder, removePlaceholder, replacePlaceholder, setUploadProgress } from "./uploadPlaceholder";
 import { PanelDragModifierState, PanelDragModifierTracker } from "./panelDragModifierTracker";
-import { GoogleDriveAttachmentBridgeSettings, PanelDragOutMode } from "./settings";
-
-// Monotonic per-session counter that makes each upload placeholder string unique, so we can find it
-// again with indexOf even after the document shifts around it during the (async) upload.
-let uploadPlaceholderSeq = 0;
+import { GoogleDriveAttachmentBridgeSettings, PanelDragOutMode, PastedImageDestination } from "./settings";
 
 /**
  * Intercepts local-file drops in the editor so the plugin can offer to upload them to Google Drive
@@ -45,6 +45,7 @@ export class DropController {
     // paste while signed out prompts sign-in instead of jumping to the upload-folder picker.
     private readonly promptConnectIfNeeded: () => boolean,
     private readonly routing: UploadRoutingService,
+    private readonly saveSettings: () => Promise<void>,
   ) {}
 
   /**
@@ -70,6 +71,11 @@ export class DropController {
       return false;
     }
 
+    if (this.getSettings().droppedFileDestination === "vault") {
+      // Obsidian's own drop does exactly this.
+      return false;
+    }
+
     // Local files present. Stop Obsidian's default vault insert NOW, synchronously, before any
     // async work — this is the D3 rule. `files` is already captured above so the refs cannot go
     // stale once the event finishes dispatching.
@@ -78,16 +84,7 @@ export class DropController {
     const sourceFile = info.file;
     const sourcePath = info.file?.path ?? "";
 
-    new DropActionModal(
-      this.app,
-      files,
-      async () => {
-        await this.saveFilesLocally(files, editor, dropPosition, sourcePath);
-      },
-      () => {
-        void this.uploadFilesToDrive(files, editor, dropPosition, sourcePath, sourceFile);
-      },
-    ).open();
+    this.placeFiles(this.getSettings().droppedFileDestination, "dropped", files, editor, dropPosition, sourcePath, sourceFile);
     return true;
   }
 
@@ -147,7 +144,10 @@ export class DropController {
     });
     // Single newline between items (kdr's pick) — consistent with the note drop above; embeds stack
     // back-to-back without a blank line.
-    editor.replaceRange(markdown.join("\n"), dropPosition);
+    const value = editor.getValue();
+    const offset = editor.posToOffset(dropPosition);
+    const block = fitBlock(value.slice(0, offset), value.slice(offset), markdown.join("\n"));
+    editor.replaceRange(block.text, dropPosition);
   }
 
   // Async branch of a "note"-mode drag-OUT (default already prevented in handleEditorDrop). For each
@@ -210,23 +210,41 @@ export class DropController {
     const sourceFile = info.file;
     const sourcePath = info.file?.path ?? "";
 
-    if (destination === "drive") {
-      void this.uploadFilesToDrive(files, editor, pastePosition, sourcePath, sourceFile);
-      return true;
-    }
-
-    new DropActionModal(
-      this.app,
-      files,
-      async () => {
-        await this.saveFilesLocally(files, editor, pastePosition, sourcePath);
-      },
-      () => {
-        void this.uploadFilesToDrive(files, editor, pastePosition, sourcePath, sourceFile);
-      },
-      "pasted",
-    ).open();
+    this.placeFiles(destination, "pasted", files, editor, pastePosition, sourcePath, sourceFile);
     return true;
+  }
+
+  // Send claimed files where the setting says, or ask. The answer can become the setting.
+  private placeFiles(
+    destination: PastedImageDestination,
+    kind: "dropped" | "pasted",
+    files: File[],
+    editor: Editor,
+    position: EditorPosition,
+    sourcePath: string,
+    sourceFile: MarkdownFileInfo["file"],
+  ): void {
+    const place = (where: "vault" | "drive"): void => {
+      if (where === "drive") {
+        void this.uploadFilesToDrive(files, editor, position, sourcePath, sourceFile);
+        return;
+      }
+      this.saveFilesLocally(files, editor, position, sourcePath).catch((error: unknown) => {
+        new Notice(`Could not save to the vault: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    };
+    if (destination !== "ask") {
+      place(destination);
+      return;
+    }
+    new AddFilesModal(this.app, files, kind, (where, always) => {
+      if (always) {
+        const settings = this.getSettings();
+        settings[kind === "pasted" ? "pastedImageDestination" : "droppedFileDestination"] = where;
+        void this.saveSettings();
+      }
+      place(where);
+    }).open();
   }
 
   private async saveFilesLocally(
@@ -242,7 +260,7 @@ export class DropController {
     }
 
     editor.replaceRange(links.join("\n"), dropPosition);
-    new Notice(`Saved ${files.length} dropped file(s) locally.`);
+    new Notice(files.length === 1 ? `Saved ${files[0].name} to the vault.` : `Saved ${files.length} files to the vault.`);
   }
 
   private async saveFileLocally(file: File, sourcePath: string): Promise<string> {
@@ -273,11 +291,8 @@ export class DropController {
     const placeholders = files.map((file) => makeUploadPlaceholder(file.name));
     const placeholderText = placeholders.join("\n");
     editor.replaceRange(placeholderText, dropPosition);
-    // Move the cursor to the END of the placeholder so the user can press Enter for a line below right
-    // away — and when the async upload swaps the placeholder for the embed, a cursor sitting at the end
-    // of the replaced range maps to the end of the embed, so Enter still opens a new line under it.
+    // The cursor waits on the last placeholder; replacePlaceholder then moves it below the preview.
     editor.setCursor(editor.offsetToPos(editor.posToOffset(dropPosition) + placeholderText.length));
-    new Notice(`Uploading ${files.length} dropped file(s) to Google Drive…`);
 
     const parentFolderId = await this.ensureDefaultUploadFolder();
     if (parentFolderId === null) {
@@ -301,7 +316,7 @@ export class DropController {
         const duplicate = await this.findUploadDuplicate(md5, file.name);
 
         if (duplicate) {
-          const action = await askDriveDedupAction(this.app, duplicate, this.metadata);
+          const action = await askDriveDedupAction(this.app, duplicate, this.metadata, file);
           if (action === null) {
             removePlaceholder(editor, placeholder);
             continue;
@@ -326,6 +341,7 @@ export class DropController {
           mimeType,
           source,
           parentFolderId: route.folderId,
+          onProgress: (fraction) => setUploadProgress(placeholder, fraction),
         });
         await this.routing.remember(result.item.id, route, result.usedRootFallback);
         if (result.md5Checksum && result.md5Checksum.toLowerCase() !== md5.toLowerCase()) {
@@ -397,59 +413,66 @@ export class DropController {
   }
 }
 
-class DropActionModal extends Modal {
+// Asks where dropped or pasted files should live. Two answers, each with what it means for the note.
+class AddFilesModal extends Modal {
+  private readonly objectUrls: string[] = [];
+  private always = false;
+
   constructor(
     app: App,
     private readonly files: File[],
-    private readonly onSaveLocally: () => Promise<void>,
-    private readonly onUploadToDrive: () => void,
-    private readonly kind: "dropped" | "pasted" = "dropped",
+    private readonly kind: "dropped" | "pasted",
+    private readonly onChoose: (where: "vault" | "drive", always: boolean) => void,
   ) {
     super(app);
   }
 
   onOpen(): void {
     const { contentEl } = this;
-    this.titleEl.setText(this.kind === "pasted" ? "Handle pasted image" : "Handle dropped file");
-    contentEl.empty();
+    this.modalEl.addClass("gdab-add-files-modal");
+    this.titleEl.setText(this.files.length === 1 ? "Where should this file go?" : `Where should these ${this.files.length} files go?`);
 
-    contentEl.createEl("p", {
-      text: formatFilesSummary(this.files, this.kind),
-      cls: ["setting-item-description", "gdab-drop-file-summary"],
-    });
+    const list = contentEl.createDiv({ cls: "gdab-file-cards" });
+    for (const file of this.files.slice(0, 3)) {
+      const url = renderFileCard(list, file, formatBytes(String(file.size)));
+      if (url) {
+        this.objectUrls.push(url);
+      }
+    }
+    if (this.files.length > 3) {
+      list.createDiv({ cls: "gdab-file-cards-more", text: `and ${this.files.length - 3} more` });
+    }
 
-    const buttonRow = contentEl.createDiv({ cls: "gdab-drop-button-row" });
+    const choices = contentEl.createDiv({ cls: "gdab-choices" });
+    const drive = this.addChoice(choices, "cloud-upload", "Upload to Drive", "Shown in the note, stored in your Google Drive.", "drive");
+    drive.addClass("is-primary");
+    this.addChoice(choices, "folder-down", "Save to vault", "Copied into your vault, as Obsidian does by itself.", "vault");
 
-    new ButtonComponent(buttonRow)
-      .setButtonText("Save locally")
-      .onClick(async () => {
-        try {
-          await this.onSaveLocally();
-          this.close();
-        } catch (error) {
-          new Notice(`Save local attachment failed: ${error instanceof Error ? error.message : String(error)}`);
-        }
-      });
-
-    new ButtonComponent(buttonRow)
-      .setButtonText("Upload to Drive")
-      .setCta()
-      .onClick(() => {
-        // Close first, then kick off the upload: it inserts progress placeholders into the editor
-        // and reports via Notices, so the modal does not need to stay open blocking on a large file.
-        this.close();
-        this.onUploadToDrive();
-      });
-
-    new ButtonComponent(buttonRow)
-      .setButtonText("Cancel")
-      .onClick(() => {
-        this.close();
-      });
+    new Setting(contentEl)
+      .setClass("gdab-always-choice")
+      .setName(this.kind === "pasted" ? "Always do this with pasted images" : "Always do this with dropped files")
+      .setDesc("You can change it in the plugin settings.")
+      .addToggle((toggle) => toggle.setValue(false).onChange((value) => {
+        this.always = value;
+      }));
+    drive.focus();
   }
 
   onClose(): void {
+    this.objectUrls.forEach((url) => URL.revokeObjectURL(url));
     this.contentEl.empty();
+  }
+
+  private addChoice(parent: HTMLElement, icon: string, name: string, detail: string, where: "vault" | "drive"): HTMLButtonElement {
+    const button = parent.createEl("button", { cls: "gdab-choice" });
+    setIcon(button.createSpan({ cls: "gdab-choice-icon", attr: { "aria-hidden": "true" } }), icon);
+    button.createSpan({ cls: "gdab-choice-name", text: name });
+    button.createSpan({ cls: "gdab-choice-detail", text: detail });
+    button.addEventListener("click", () => {
+      this.close();
+      this.onChoose(where, this.always);
+    });
+    return button;
   }
 }
 
@@ -498,14 +521,6 @@ function resolvePanelDragOutMode(modifiers: PanelDragModifierState, fallback: Pa
   return fallback;
 }
 
-function formatFilesSummary(files: File[], kind: "dropped" | "pasted"): string {
-  const verb = kind === "pasted" ? "Pasted" : "Dropped";
-  const names = files.map((file) => file.name).join(", ");
-  return files.length === 1
-    ? `${verb} file: ${names}`
-    : `${verb} ${files.length} files: ${names}`;
-}
-
 // Pull pasted IMAGE files (screenshots, copied images) out of a paste's clipboard. Non-image file
 // data and plain text/markdown/HTML pastes yield `[]`, so the caller leaves Obsidian's default paste
 // alone. Clipboard screenshots arrive as the generic name "image.png"; give those a stable, sortable
@@ -546,42 +561,4 @@ function pasteTimestamp(): string {
     `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
     `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
   );
-}
-
-// A visible, unique progress placeholder. The trailing `[gdab-upload:N]` token is what makes it
-// findable with indexOf — the sequence never repeats within a session, so we always replace the
-// right one even if several uploads are in flight at once.
-export function makeUploadPlaceholder(name: string): string {
-  uploadPlaceholderSeq += 1;
-  return `⏳ Uploading "${name}" to Google Drive… [gdab-upload:${uploadPlaceholderSeq}]`;
-}
-
-// Swap the first occurrence of `placeholder` for `replacement`. Returns false if it is no longer in
-// the document (user edited/removed it mid-upload), so the caller can avoid losing the result.
-export function replacePlaceholder(editor: Editor, placeholder: string, replacement: string): boolean {
-  const offset = editor.getValue().indexOf(placeholder);
-  if (offset === -1) {
-    return false;
-  }
-  editor.replaceRange(replacement, editor.offsetToPos(offset), editor.offsetToPos(offset + placeholder.length));
-  return true;
-}
-
-export function removePlaceholder(editor: Editor, placeholder: string): boolean {
-  const value = editor.getValue();
-  const offset = value.indexOf(placeholder);
-  if (offset === -1) {
-    return false;
-  }
-
-  let start = offset;
-  let end = offset + placeholder.length;
-  if (value.charAt(end) === "\n") {
-    end += 1;
-  } else if (value.charAt(start - 1) === "\n") {
-    start -= 1;
-  }
-
-  editor.replaceRange("", editor.offsetToPos(start), editor.offsetToPos(end));
-  return true;
 }

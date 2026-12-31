@@ -448,17 +448,28 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Drive uploads").setHeading();
 
     new Setting(containerEl)
-      .setName("Pasted images")
-      .setDesc(
-        "What to do when you paste an image (e.g. a screenshot). “Save to vault” keeps Obsidian's " +
-          "default. “Ask each time” shows the Save/Upload prompt. “Upload to Drive” uploads every " +
-          "pasted image straight to Drive with no prompt.",
-      )
+      .setName("Files dropped on a note")
+      .setDesc("Where a file goes when you drag it from your computer onto a note.")
       .addDropdown((dropdown) => {
         dropdown
-          .addOption("vault", "Save to vault")
           .addOption("ask", "Ask each time (default)")
           .addOption("drive", "Upload to Drive")
+          .addOption("vault", "Save to vault")
+          .setValue(this.plugin.settings.droppedFileDestination)
+          .onChange(async (value) => {
+            this.plugin.settings.droppedFileDestination = isPastedImageDestination(value) ? value : "ask";
+            await this.plugin.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Pasted images")
+      .setDesc("Where an image goes when you paste it into a note, for example a screenshot.")
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOption("ask", "Ask each time (default)")
+          .addOption("drive", "Upload to Drive")
+          .addOption("vault", "Save to vault")
           .setValue(this.plugin.settings.pastedImageDestination)
           .onChange(async (value) => {
             this.plugin.settings.pastedImageDestination = isPastedImageDestination(value) ? value : "ask";

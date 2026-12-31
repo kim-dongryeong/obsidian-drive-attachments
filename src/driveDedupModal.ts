@@ -2,6 +2,7 @@ import { App, ButtonComponent, Modal } from "obsidian";
 import { DriveDedupHit } from "./driveDedupService";
 import { DriveMetadataService } from "./driveMetadataService";
 import { formatBytes } from "./byteFormat";
+import { renderFileCard } from "./fileCard";
 
 export type DriveDedupAction = "use-existing" | "upload-anyway";
 
@@ -9,19 +10,22 @@ export function askDriveDedupAction(
   app: App,
   hit: DriveDedupHit,
   metadata: DriveMetadataService,
+  file: File,
 ): Promise<DriveDedupAction | null> {
   return new Promise((resolve) => {
-    new DriveDedupModal(app, hit, metadata, resolve).open();
+    new DriveDedupModal(app, hit, metadata, file, resolve).open();
   });
 }
 
 class DriveDedupModal extends Modal {
   private resolved = false;
+  private objectUrl: string | null = null;
 
   constructor(
     app: App,
     private readonly hit: DriveDedupHit,
     private readonly metadata: DriveMetadataService,
+    private readonly file: File,
     private readonly resolve: (action: DriveDedupAction | null) => void,
   ) {
     super(app);
@@ -29,63 +33,36 @@ class DriveDedupModal extends Modal {
 
   onOpen(): void {
     const { contentEl } = this;
-    this.titleEl.setText("Duplicate file found");
+    this.modalEl.addClass("gdab-dedup-modal");
+    this.titleEl.setText("This file is already in your Drive");
     contentEl.empty();
 
+    // A hit means the contents are identical, so the picture of the local file is also the picture of
+    // the one in Drive. The card names the Drive copy, because that is what the note would show.
+    const cards = contentEl.createDiv({ cls: "gdab-file-cards" });
+    this.objectUrl = renderFileCard(cards, this.file, "", this.hit.item.name);
+    const detail = cards.querySelector<HTMLElement>(".gdab-file-card-detail");
+    if (detail) {
+      this.renderLocation(detail);
+    }
     contentEl.createEl("p", {
-      text: "A file with matching content already exists in Google Drive.",
-      cls: "setting-item-description",
+      cls: "gdab-dedup-explain",
+      text: namesDiffer(this.hit.uploadingFileName, this.hit.item.name)
+        ? `Its contents are the same as ${this.hit.uploadingFileName}, only the name is different.`
+        : "The name and the contents are the same.",
     });
-
-    // Label/value grid: both names left-aligned in the same monospace column so a reader
-    // can compare them character-by-character; a verdict line states same-vs-different.
-    const names = contentEl.createDiv({ cls: "gdab-dedup-names" });
-    names.createDiv({ text: "Uploading", cls: "gdab-dedup-name-label" });
-    names.createDiv({ text: this.hit.uploadingFileName, cls: "gdab-dedup-name-value" });
-    names.createDiv({ text: "Existing in Drive", cls: "gdab-dedup-name-label" });
-    names.createDiv({ text: this.hit.item.name, cls: "gdab-dedup-name-value" });
-    const sameName = !namesDiffer(this.hit.uploadingFileName, this.hit.item.name);
-    names.createDiv({
-      text: sameName ? "✓ same name" : "⚠ different name",
-      cls: ["gdab-dedup-verdict", "gdab-dedup-name-verdict", sameName ? "is-same" : "is-different"],
-    });
-
-    const details = contentEl.createDiv({ cls: "gdab-dedup-details" });
-    // A hit only exists because the md5 matched, so this verdict is always the green "same"
-    // state — it is the "identical content" proof the user should weigh, with the raw hash
-    // kept visible beside it.
-    const md5Row = details.createDiv({ cls: ["gdab-dedup-verdict", "gdab-dedup-md5-verdict", "is-same"] });
-    md5Row.createSpan({ text: "✓ same md5" });
-    md5Row.createSpan({ text: this.hit.matchedMd5, cls: "gdab-dedup-md5-hash" });
-    details.createDiv({ text: `Match: ${formatHitSource(this.hit)}`, cls: "setting-item-description" });
-
-    this.renderDrivePath(details);
-
-    if (this.hit.size) {
-      details.createDiv({
-        text: `Size: ${formatBytes(this.hit.size)}`,
-        cls: "setting-item-description",
-      });
-    }
-
-    if (this.hit.assetNote) {
-      details.createDiv({
-        text: `Vault note: ${this.hit.assetNote.path}`,
-        cls: "setting-item-description",
-      });
-    }
 
     const buttonRow = contentEl.createDiv({ cls: "gdab-dedup-buttons" });
 
     const useExistingButton = new ButtonComponent(buttonRow)
-      .setButtonText("Use existing link")
+      .setButtonText("Use this file")
       .setCta()
       .onClick(() => {
         this.choose("use-existing");
       });
 
     new ButtonComponent(buttonRow)
-      .setButtonText("Upload anyway")
+      .setButtonText("Upload another copy")
       .onClick(() => {
         this.choose("upload-anyway");
       });
@@ -98,7 +75,7 @@ class DriveDedupModal extends Modal {
 
     this.scope.register([], "Enter", (evt) => {
       // Obsidian scopes see keydown before the focused element does, and returning false
-      // preventDefaults it — so without this guard, Enter on a tabbed-to "Upload anyway"/"Cancel"
+      // preventDefaults it — so without this guard, Enter on a tabbed-to "Upload another copy"/"Cancel"
       // button would insert the existing link instead. Only act as the modal-wide default.
       if (evt.target instanceof HTMLButtonElement && evt.target !== useExistingButton.buttonEl) {
         return;
@@ -110,6 +87,9 @@ class DriveDedupModal extends Modal {
   }
 
   onClose(): void {
+    if (this.objectUrl) {
+      URL.revokeObjectURL(this.objectUrl);
+    }
     this.contentEl.empty();
     this.resolveOnce(null);
   }
@@ -127,40 +107,14 @@ class DriveDedupModal extends Modal {
     this.resolve(action);
   }
 
-  private renderDrivePath(details: HTMLElement): void {
-    if (this.hit.drivePath) {
-      details.createDiv({
-        text: `Drive path: ${this.hit.drivePath}`,
-        cls: "setting-item-description",
-      });
-      return;
+  private renderLocation(el: HTMLElement): void {
+    const show = (path?: string | null): void => {
+      el.setText([path?.split("/").join(" / "), this.hit.size ? formatBytes(this.hit.size) : null].filter(Boolean).join(", "));
+    };
+    show(this.hit.drivePath);
+    if (!this.hit.drivePath && this.hit.parents?.length) {
+      void this.metadata.resolveDrivePathByParents(this.hit.parents).then(show, () => undefined);
     }
-
-    if (!this.hit.parents || this.hit.parents.length === 0) {
-      return;
-    }
-
-    const pathEl = details.createDiv({
-      text: "Drive path: resolving...",
-      cls: "setting-item-description",
-    });
-    void this.metadata
-      .resolveDrivePathByParents(this.hit.parents)
-      .catch(() => null)
-      .then((path) => {
-        pathEl.setText(path ? `Drive path: ${path}` : "Drive path unavailable");
-      });
-  }
-}
-
-function formatHitSource(hit: DriveDedupHit): string {
-  switch (hit.source) {
-    case "vault-asset-note":
-      return "Drive-link note in vault";
-    case "drive-index":
-      return "Google Drive index";
-    case "drive-name":
-      return "Google Drive name search";
   }
 }
 

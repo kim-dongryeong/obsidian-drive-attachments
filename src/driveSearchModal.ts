@@ -315,7 +315,7 @@ export class DriveSearchModal extends FuzzySuggestModal<DriveIndexItem> {
     // beside the "Google Sheet" / "Image" type label — it's a fixed 16px so it aligns cleanly.
     if (settings.enableTypeIcons) {
       const iconEl = container.createSpan({
-        cls: "gdab-drive-search-result-icon gdab-drive-search-result-name-icon",
+        cls: `gdab-drive-search-result-icon gdab-drive-search-result-name-icon ${getDriveResultTypeClass(item)}`,
         attr: { "aria-hidden": "true" },
       });
       renderFileIcon(iconEl, item.mimeType, item.name, getDriveResultIcon(item), this.customIconSrc, settings.iconTheme);
@@ -642,7 +642,7 @@ function getNonOverlappingHighlightRanges(ranges: SearchHighlightRange[]): Searc
 
 export function getDriveResultHint(value: Pick<DriveIndexItem, "mimeType">): string {
   if (value.mimeType === DRIVE_FOLDER_MIME_TYPE) {
-    return "Google Drive folder";
+    return "Folder";
   }
 
   const googleWorkspaceType = GOOGLE_WORKSPACE_MIME_HINTS[value.mimeType];
@@ -665,7 +665,7 @@ export function getDriveResultHint(value: Pick<DriveIndexItem, "mimeType">): str
     return "Video";
   }
 
-  return "Google Drive file";
+  return "File";
 }
 
 export function getDriveResultTypeClass(value: Pick<DriveIndexItem, "mimeType">): string {

@@ -19,6 +19,8 @@
   "author": "kdr",
   "license": "AGPL-3.0-only",
   "devDependencies": {
+    "@codemirror/state": "6.5.0",
+    "@codemirror/view": "6.38.6",
     "@types/node": "^20.14.0",
     "esbuild": "^0.28.1",
     "eslint": "^9.39.5",

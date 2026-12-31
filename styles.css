@@ -8,7 +8,7 @@
  *     .gdab-drive-search-result-main     text column
  *       .gdab-drive-search-result-name   name      — default text, with .gdab-search-hl spans
  *       .gdab-drive-search-result-hint   type      — smaller, muted
- *       .gdab-drive-search-result-path   path      — smaller, muted, monospace
+ *       .gdab-drive-search-result-path   path      — smaller, muted
  *     .gdab-drive-search-result-actions  right-side row actions
  */
 
@@ -178,158 +178,279 @@
   border-radius: 0;
 }
 
-.gdab-drive-search-result-hint.gdab-type-sheet {
+:is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-sheet {
   color: #188038;
 }
 
-.gdab-drive-search-result-hint.gdab-type-doc {
+:is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-doc {
   color: #1a73e8;
 }
 
-.gdab-drive-search-result-hint.gdab-type-slides {
+:is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-slides {
   color: #f9ab00;
 }
 
-.gdab-drive-search-result-hint.gdab-type-form {
+:is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-form {
   color: #7248b9;
 }
 
-.gdab-drive-search-result-hint.gdab-type-pdf {
+:is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-pdf {
   color: #d93025;
 }
 
-.gdab-drive-search-result-hint.gdab-type-image {
+:is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-image {
   color: #00897b;
 }
 
-.gdab-drive-search-result-hint.gdab-type-audio {
+:is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-audio {
   color: #c26401;
 }
 
-.gdab-drive-search-result-hint.gdab-type-video {
+:is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-video {
   color: #c5221f;
 }
 
-.gdab-drive-search-result-hint.gdab-type-folder {
+:is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-folder {
   color: #f9ab00;
 }
 
-.gdab-drive-search-result-hint.gdab-type-file {
+:is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-file {
   color: #5f7285;
 }
 
-.theme-dark .gdab-drive-search-result-hint.gdab-type-sheet {
+.theme-dark :is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-sheet {
   color: #81c995;
 }
 
-.theme-dark .gdab-drive-search-result-hint.gdab-type-doc {
+.theme-dark :is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-doc {
   color: #8ab4f8;
 }
 
-.theme-dark .gdab-drive-search-result-hint.gdab-type-slides {
+.theme-dark :is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-slides {
   color: #fdd663;
 }
 
-.theme-dark .gdab-drive-search-result-hint.gdab-type-form {
+.theme-dark :is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-form {
   color: #c58af9;
 }
 
-.theme-dark .gdab-drive-search-result-hint.gdab-type-pdf {
+.theme-dark :is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-pdf {
   color: #f28b82;
 }
 
-.theme-dark .gdab-drive-search-result-hint.gdab-type-image {
+.theme-dark :is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-image {
   color: #80cbc4;
 }
 
-.theme-dark .gdab-drive-search-result-hint.gdab-type-audio {
+.theme-dark :is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-audio {
   color: #fbbc04;
 }
 
-.theme-dark .gdab-drive-search-result-hint.gdab-type-video {
+.theme-dark :is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-video {
   color: #ff8a80;
 }
 
-.theme-dark .gdab-drive-search-result-hint.gdab-type-folder {
+.theme-dark :is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-folder {
   color: #fdd663;
 }
 
-.theme-dark .gdab-drive-search-result-hint.gdab-type-file {
+.theme-dark :is(.gdab-drive-search-result-icon, .gdab-file-card-picture).gdab-type-file {
   color: #9aa9b8;
 }
 
 .gdab-drive-search-result-path {
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
-  font-family: var(--font-monospace);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 /*
- * Upload-dedup modal (see src/driveDedupModal.ts → onOpen):
- *   .gdab-dedup-names          label/value grid for the two file names
- *     .gdab-dedup-name-label   "Uploading" / "Existing in Drive" — fixed-width left column
- *     .gdab-dedup-name-value   the names — monospace, left-aligned, one per row
- *   .gdab-dedup-verdict        shared verdict chip (.is-same green / .is-different warning)
- *     .gdab-dedup-name-verdict "✓ same name" / "⚠ different name" — sits in the names grid
- *     .gdab-dedup-md5-verdict  "✓ same md5" + raw hash (.gdab-dedup-md5-hash) — always .is-same,
- *                              since a dedup hit only exists when the md5 matched
- *   .gdab-dedup-details        md5 / match-source / Drive-path / size / vault-note lines
- *   .gdab-dedup-buttons        action button row
+ * Dialogs about one or more local files (src/fileCard.ts, src/dropController.ts, src/driveDedupModal.ts):
+ *   .gdab-file-card            picture, name and detail of a file
+ *   .gdab-choice               a button that also says what choosing it means
  */
 
-.gdab-dedup-names {
+.gdab-add-files-modal,
+.gdab-dedup-modal {
+  --dialog-width: 460px;
+}
+
+.gdab-file-cards {
   display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 2px 12px;
-  align-items: baseline;
-  margin-top: 12px;
+  gap: 8px;
 }
 
-.gdab-dedup-name-label {
+.gdab-file-card {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+
+.gdab-file-card-picture {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  overflow: hidden;
+  color: var(--text-muted);
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+  --icon-size: 24px;
+}
+
+.gdab-file-card-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gdab-file-card-name {
+  font-weight: var(--font-semibold);
+  overflow-wrap: anywhere;
+}
+
+.gdab-file-card-detail,
+.gdab-file-cards-more,
+.gdab-dedup-explain {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.gdab-dedup-explain {
+  margin: 12px 0 0;
+}
+
+.gdab-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+button.gdab-choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 8px;
+  align-content: start;
+  align-items: center;
+  height: auto;
+  padding: 12px;
+  text-align: start;
+  white-space: normal;
+  border-radius: var(--radius-m);
+}
+
+.gdab-choice-icon {
+  display: inline-flex;
+  --icon-size: 18px;
+}
+
+.gdab-choice-name {
+  font-weight: var(--font-semibold);
+}
+
+.gdab-choice-detail {
+  grid-column: 1 / -1;
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
+  line-height: 1.4;
 }
 
-.gdab-dedup-name-value {
-  font-family: var(--font-monospace);
-  /* long Drive names wrap inside the modal instead of stretching it */
-  white-space: pre-wrap;
-  word-break: break-all;
+button.gdab-choice.is-primary {
+  color: var(--text-on-accent);
+  background-color: var(--interactive-accent);
 }
 
-.gdab-dedup-verdict {
-  font-size: var(--font-ui-smaller);
-  font-weight: 600;
+button.gdab-choice.is-primary:hover {
+  background-color: var(--interactive-accent-hover);
 }
 
-.gdab-dedup-verdict.is-same {
-  color: var(--text-success);
+.gdab-choice.is-primary .gdab-choice-detail {
+  color: inherit;
 }
 
-.gdab-dedup-verdict.is-different {
-  color: var(--text-warning);
+.gdab-always-choice.setting-item {
+  margin-top: 16px;
+  padding: 12px 0 0;
 }
 
-.gdab-dedup-name-verdict {
-  grid-column: 2;
-  margin-top: 2px;
+/* A file on its way to Drive, drawn over the placeholder text (src/uploadPlaceholder.ts). */
+.gdab-upload-label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 7px 12px 9px;
+  overflow: hidden;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  line-height: 1.4;
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+  vertical-align: middle;
 }
 
-/* the raw hash stays readable but doesn't compete with the green marker */
-.gdab-dedup-md5-hash {
-  margin-left: 6px;
-  font-family: var(--font-monospace);
-  font-weight: 400;
+.gdab-upload-label-icon {
+  display: inline-flex;
+  color: var(--text-accent);
+  --icon-size: 16px;
+}
+
+.gdab-upload-label-name {
+  overflow: hidden;
+  font-weight: var(--font-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gdab-upload-label-status,
+.gdab-upload-label-percent {
+  flex: none;
   color: var(--text-muted);
-  word-break: break-all;
+  font-variant-numeric: tabular-nums;
 }
 
-.gdab-dedup-details {
-  margin-top: 12px;
-  white-space: pre-wrap;
+.gdab-upload-label-percent:empty {
+  display: none;
+}
+
+.gdab-upload-label-bar {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--interactive-accent);
+  transform-origin: 0 50%;
+}
+
+.gdab-upload-label:not(.is-measured) .gdab-upload-label-bar {
+  width: 35%;
+  animation: gdab-upload-wait 1.3s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+.gdab-upload-label.is-measured .gdab-upload-label-bar {
+  transform: scaleX(var(--gdab-upload-progress));
+  transition: transform 300ms ease-out;
+}
+
+@keyframes gdab-upload-wait {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gdab-upload-label:not(.is-measured) .gdab-upload-label-bar {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
 }
 
 .gdab-dedup-buttons {
@@ -364,11 +485,6 @@
 
 .gdab-setting-disabled {
   opacity: 0.6;
-}
-
-.gdab-drop-file-summary {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 /*
@@ -1049,7 +1165,7 @@
 
 /* Preserve the keyboard ring above the grid-card hairline and selected state. */
 .gdab-theme-notion .gdab-drive-panel-list:focus-within .gdab-drive-panel-row.is-active {
-  box-shadow: inset 0 0 0 2px var(--gdab-accent);
+  box-shadow: inset 0 0 0 1px var(--gdab-accent);
 }
 
 .gdab-theme-notion .gdab-drive-panel-list.is-view-grid .gdab-drive-panel-row-icon.has-thumbnail-source {
@@ -2363,15 +2479,15 @@
   margin-top: 4px;
 }
 
-.gdab-drive-panel-chip {
+button.gdab-drive-panel-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px 2px 7px;
+  height: 24px;
+  padding: 0 8px;
   font-size: var(--font-ui-smaller);
-  line-height: 1.6;
-  color: var(--gdab-text, var(--text-normal));
-  background: var(--gdab-control-surface, var(--background-modifier-form-field, var(--background-secondary)));
+  color: var(--gdab-text-muted, var(--text-muted));
+  background: transparent;
   border: 1px solid var(--gdab-divider, var(--background-modifier-border));
   border-radius: 999px;
   cursor: pointer;
@@ -2379,34 +2495,34 @@
   transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
-.gdab-drive-panel-chip:hover {
+button.gdab-drive-panel-chip:hover {
   background: var(--gdab-row-hover, var(--background-modifier-hover));
   border-color: var(--gdab-divider-hover, var(--background-modifier-border-hover, var(--background-modifier-border)));
 }
 
-.gdab-drive-panel-chip:focus-visible {
+button.gdab-drive-panel-chip:focus-visible {
   outline: 2px solid var(--gdab-accent, var(--interactive-accent));
   outline-offset: 1px;
 }
 
-.gdab-drive-panel-chip.is-active {
+button.gdab-drive-panel-chip.is-active {
   color: var(--gdab-on-accent, var(--text-on-accent));
   background: var(--gdab-accent, var(--interactive-accent));
   border-color: var(--gdab-accent, var(--interactive-accent));
 }
 
-.gdab-drive-panel-chip.is-active:hover {
+button.gdab-drive-panel-chip.is-active:hover {
   background: var(--gdab-accent-hover, var(--interactive-accent-hover));
   border-color: var(--gdab-accent-hover, var(--interactive-accent-hover));
 }
 
-.gdab-drive-panel-chip.is-clear {
+button.gdab-drive-panel-chip.is-clear {
   color: var(--gdab-text-muted, var(--text-muted));
   background: transparent;
   border-color: transparent;
 }
 
-.gdab-drive-panel-chip.is-clear:hover {
+button.gdab-drive-panel-chip.is-clear:hover {
   color: var(--gdab-text, var(--text-normal));
   background: var(--gdab-row-hover, var(--background-modifier-hover));
 }
@@ -2472,6 +2588,7 @@
 
 .gdab-drive-panel-list.is-view-grid .gdab-drive-panel-row.is-selected {
   background: var(--gdab-row-selected, rgba(var(--gdab-accent-rgb), 0.16));
+  box-shadow: inset 0 0 0 1px var(--gdab-row-selected-ring, transparent);
 }
 
 /* Keep the drop-target fill above a themed card surface (and above hover/selection during a drag). */
@@ -2788,7 +2905,6 @@
 
 .gdab-drive-panel-row.is-selected {
   background: var(--gdab-row-selected, rgba(var(--gdab-accent-rgb), 0.16));
-  box-shadow: inset 0 0 0 1px var(--gdab-row-selected-ring, rgba(var(--gdab-accent-rgb), 0.36));
 }
 
 .gdab-drive-panel-row:focus-visible {
@@ -2803,7 +2919,7 @@
 }
 
 .gdab-drive-panel-list:focus-within .gdab-drive-panel-row.is-active {
-  box-shadow: inset 0 0 0 2px var(--gdab-accent, var(--interactive-accent));
+  box-shadow: inset 0 0 0 1px var(--gdab-accent, var(--interactive-accent));
 }
 
 .gdab-drive-panel-row-icon {
@@ -2962,7 +3078,7 @@
 .gdab-drive-panel-row-meta {
   display: flex;
   flex-wrap: nowrap;
-  gap: 4px;
+  gap: 8px;
   color: var(--gdab-text-muted, var(--text-muted));
   font-size: var(--font-ui-smaller);
   user-select: text;
@@ -3921,14 +4037,6 @@
    Replaces inline `style.display = "none"` (Obsidian review: no static style assignment). */
 .gdab-hidden-file-input {
   display: none;
-}
-
-/* dropController's Save-locally/Upload button row (was inline flex styles). */
-.gdab-drop-button-row {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  margin-top: 16px;
 }
 
 /* Auto-reconnect "working" status row (settings tab, during re-consent). */

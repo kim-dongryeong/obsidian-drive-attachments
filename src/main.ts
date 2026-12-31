@@ -18,7 +18,14 @@ import { DriveSearchService } from "./driveSearchService";
 import { DriveTrashService } from "./driveTrashService";
 import { DriveUploadResult, DriveUploadService, FileUploadSource } from "./driveUploadService";
 import { DriveNoteActionsService } from "./driveNoteActionsService";
-import { DropController, makeUploadPlaceholder, removePlaceholder, replacePlaceholder } from "./dropController";
+import { DropController } from "./dropController";
+import {
+  makeUploadPlaceholder,
+  removePlaceholder,
+  replacePlaceholder,
+  setUploadProgress,
+  uploadPlaceholderExtension,
+} from "./uploadPlaceholder";
 import { PanelFolderPickerModal } from "./drivePanelModals";
 import { MY_DRIVE_ROOT, DrivePanelLocation } from "./drivePanelLocation";
 import { PanelDragModifierTracker } from "./panelDragModifierTracker";
@@ -146,7 +153,8 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
     });
     this.panelDragModifiers = new PanelDragModifierTracker();
     this.setUpUploadRouting();
-    this.dropController = new DropController(this.app, this.upload, this.insert, this.dedup, this.metadata, () => this.settings, this.panelDragModifiers, () => this.ensureDefaultUploadFolder(), () => this.promptConnectIfNeeded(), this.routing);
+    this.dropController = new DropController(this.app, this.upload, this.insert, this.dedup, this.metadata, () => this.settings, this.panelDragModifiers, () => this.ensureDefaultUploadFolder(), () => this.promptConnectIfNeeded(), this.routing, () => this.saveSettings());
+    this.registerEditorExtension(uploadPlaceholderExtension);
 
     this.addSettingTab(new GoogleDriveAttachmentBridgeSettingTab(this.app, this));
     this.registerView(
@@ -398,7 +406,7 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
           const duplicate = await this.findUploadDuplicate(md5, file.name);
 
           if (duplicate) {
-            const action = await askDriveDedupAction(this.app, duplicate, this.metadata);
+            const action = await askDriveDedupAction(this.app, duplicate, this.metadata, file);
             if (action === null) {
               // Cancel aborts cleanly — the command flow has inserted nothing yet.
               return;
@@ -416,7 +424,6 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
           // showed only a Notice). Inserted at the cursor, swapped for the link or a failure marker.
           const placeholder = makeUploadPlaceholder(file.name);
           editor.replaceSelection(placeholder);
-          new Notice(`Uploading to Google Drive: ${file.name}`);
           const parentFolderId = await this.ensureDefaultUploadFolder();
           if (parentFolderId === null) {
             removePlaceholder(editor, placeholder);
@@ -432,6 +439,7 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
               mimeType,
               source,
               parentFolderId: route.folderId,
+              onProgress: (fraction) => setUploadProgress(placeholder, fraction),
             });
             await this.routing.remember(result.item.id, route, result.usedRootFallback);
           } catch (error) {

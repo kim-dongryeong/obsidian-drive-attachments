@@ -104,7 +104,7 @@ export function formatItemDetails(item: DriveBrowserItem): string {
   if (item.size) {
     details.push(formatBytes(item.size));
   }
-  return details.join(" | ");
+  return details.join(", ");
 }
 
 export function formatModifiedTime(value: string): string {
