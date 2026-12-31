@@ -11,8 +11,9 @@ import {
   TFile,
 } from "obsidian";
 import { formatBytes } from "./byteFormat";
+import { canLiveInDrive, fitPreview, isMentioned, previewLines } from "./vaultFiles";
+import { getLocalAttachmentMimeType } from "./localMimeType";
 import { renderFileCard } from "./fileCard";
-import { PREVIEW_LANG } from "./codeBlockLang";
 import { computeMd5Hex, DriveDedupHit, DriveDedupService } from "./driveDedupService";
 import { DrivePickerItem } from "./driveTypes";
 import { BufferUploadSource, DriveUploadService } from "./driveUploadService";
@@ -140,7 +141,7 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
     const list = contentEl.createDiv({ cls: ["gdab-file-cards", "gdab-move-files-list"] });
     const dedupTargets: Array<{ candidate: LocalAttachmentCandidate; el: HTMLElement }> = [];
     for (const candidate of this.candidates) {
-      const mimeType = getLocalAttachmentMimeType(candidate.file);
+      const mimeType = getLocalAttachmentMimeType(candidate.file.extension);
       const pictureUrl = mimeType.startsWith("image/") ? this.app.vault.getResourcePath(candidate.file) : null;
       const el = renderFileCard(list, { name: candidate.file.name, mimeType, pictureUrl }, formatBytes(String(candidate.file.stat.size)));
       dedupTargets.push({ candidate, el });
@@ -308,7 +309,10 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
           outcome.deletion = { state: "kept-referenced" };
           continue;
         }
-        if (isReferencedBySourceFrontmatter(this.app, outcome.result.plan.candidate.file, this.sourceFile)) {
+        if (
+          isReferencedBySourceFrontmatter(this.app, outcome.result.plan.candidate.file, this.sourceFile) ||
+          (await isMentioned(this.app, outcome.result.plan.candidate.file, { except: this.sourceFile }))
+        ) {
           // The rewrite pass only touches body links/embeds; a frontmatter reference in the source
           // note (e.g. `cover: "[[img.png]]"`) was NOT rewritten, so deleting would break it.
           outcome.deletion = { state: "kept-referenced" };
@@ -347,7 +351,7 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
     for (const outcome of outcomes) {
       renderFileCard(
         list,
-        { name: outcome.candidate.file.name, mimeType: getLocalAttachmentMimeType(outcome.candidate.file) },
+        { name: outcome.candidate.file.name, mimeType: getLocalAttachmentMimeType(outcome.candidate.file.extension) },
         summarizeOutcome(outcome),
       );
     }
@@ -413,7 +417,7 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
       // Already resolved once up front in execute() before any upload started; settings.defaultUploadFolderId
       // is set by then, so this just reads it back (no re-prompt).
       const parentFolderId = await this.ensureDefaultUploadFolder();
-      const mimeType = getLocalAttachmentMimeType(plan.candidate.file);
+      const mimeType = getLocalAttachmentMimeType(plan.candidate.file.extension);
       const route = parentFolderId
         ? await this.routing.route(parentFolderId, this.sourceFile.path, plan.candidate.file.name, mimeType)
         : null;
@@ -490,7 +494,7 @@ function isMigrated(outcome: MigrationOutcome): outcome is MigratedOutcome {
 
 // `fileManager.trashFile` honors the user's Obsidian "Deleted files" setting, which can be
 // "Permanently delete". Promising the trash would then be false for the plugin's most destructive action.
-function deletesPermanently(app: App): boolean {
+export function deletesPermanently(app: App): boolean {
   return (app.vault as unknown as { getConfig?: (key: string) => unknown }).getConfig?.("trashOption") === "none";
 }
 
@@ -559,7 +563,7 @@ export function planReferenceRewrites(
   driveLinkNoteWikilink: string,
   driveId: string,
 ): ReferenceRewrite[] {
-  const embedReplacement = ["```" + PREVIEW_LANG, driveId, "width: 480", "```"].join("\n");
+  const embedReplacement = previewLines(driveId).join("\n");
   return candidate.references.map((reference) =>
     reference.kind === "embed"
       ? { reference, replacement: embedReplacement, blockLevel: true }
@@ -619,15 +623,9 @@ export function applyReferenceRewrites(noteText: string, rewrites: ReferenceRewr
   // Apply in the same descending order — every splice leaves all earlier offsets still valid.
   let result = noteText;
   for (const { reference, replacement, blockLevel } of ordered) {
-    // A fenced code block (blockLevel) must start and end on its own line to parse. An inline
-    // reference like `text ![[img.png]] more text` isn't already alone on its line, so pad with
-    // newlines on whichever side isn't already at a line boundary.
-    let spliced = replacement;
-    if (blockLevel) {
-      const atLineStart = reference.startOffset === 0 || result.charAt(reference.startOffset - 1) === "\n";
-      const atLineEnd = reference.endOffset === result.length || result.charAt(reference.endOffset) === "\n";
-      spliced = `${atLineStart ? "" : "\n"}${replacement}${atLineEnd ? "" : "\n"}`;
-    }
+    const spliced = blockLevel
+      ? fitPreview(result, reference.startOffset, reference.endOffset, replacement.split("\n"))
+      : replacement;
     result = result.slice(0, reference.startOffset) + spliced + result.slice(reference.endOffset);
   }
   return result;
@@ -641,7 +639,7 @@ function addResolvedAttachment(
   byPath: Map<string, LocalAttachmentCandidate>,
 ): void {
   const target = app.metadataCache.getFirstLinkpathDest(ref.link, sourceFile.path);
-  if (!(target instanceof TFile) || !isLocalBinaryAttachment(app, target)) {
+  if (!(target instanceof TFile) || !canLiveInDrive(app, target)) {
     return;
   }
 
@@ -657,15 +655,6 @@ function addResolvedAttachment(
     endOffset: getEndOffset(ref),
   });
   byPath.set(target.path, candidate);
-}
-
-function isLocalBinaryAttachment(app: App, file: TFile): boolean {
-  if (file.extension.toLowerCase() === "md") {
-    return false;
-  }
-
-  const frontmatter = app.metadataCache.getFileCache(file)?.frontmatter;
-  return !(typeof frontmatter?.drive_id === "string" && frontmatter.drive_id.length > 0);
 }
 
 function getStartOffset(ref: ReferenceCache): number {
@@ -714,31 +703,3 @@ function describePlan(plan: MigrationUploadPlan): string {
   const place = plan.dedupHit.drivePath ? ` in ${plan.dedupHit.drivePath}` : "";
   return `already in your Drive${place}, no upload needed`;
 }
-
-function getLocalAttachmentMimeType(file: TFile): string {
-  return KNOWN_LOCAL_MIME_TYPES[file.extension.toLowerCase()] ?? "application/octet-stream";
-}
-
-const KNOWN_LOCAL_MIME_TYPES: Record<string, string> = {
-  avif: "image/avif",
-  bmp: "image/bmp",
-  csv: "text/csv",
-  gif: "image/gif",
-  heic: "image/heic",
-  jpeg: "image/jpeg",
-  jpg: "image/jpeg",
-  json: "application/json",
-  m4a: "audio/mp4",
-  md: "text/markdown",
-  mov: "video/quicktime",
-  mp3: "audio/mpeg",
-  mp4: "video/mp4",
-  pdf: "application/pdf",
-  png: "image/png",
-  svg: "image/svg+xml",
-  txt: "text/plain",
-  wav: "audio/wav",
-  webm: "video/webm",
-  webp: "image/webp",
-  zip: "application/zip",
-};

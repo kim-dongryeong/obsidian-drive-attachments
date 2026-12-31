@@ -962,9 +962,17 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Move files that are already in your vault").setHeading();
 
     new Setting(containerEl)
+      .setName("Move files from the whole vault")
+      .setDesc(
+        "Shows how much space each file takes and lets you choose what to move. Your notes keep showing the files. " +
+          "The command “Bring the last moved files back to the vault” undoes it.",
+      )
+      .addButton((button) => button.setButtonText("Choose files").onClick(() => this.plugin.openVaultMove()));
+
+    new Setting(containerEl)
       .setName("Remove the copy in the vault afterwards")
       .setDesc(
-        "The command “Move this note's files to Drive” uploads the files of the open note and shows you the list " +
+        "For a single note, the command “Move this note's files to Drive” uploads the files of the open note and shows you the list " +
           "first. Turn this on to have the copies in your vault moved to the trash after Drive confirms each upload. " +
           "You can also choose it each time in the list.",
       )

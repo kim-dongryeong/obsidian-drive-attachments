@@ -11,7 +11,7 @@ export function renderFileCard(
   const card = parent.createDiv({ cls: "gdab-file-card" });
   const picture = card.createDiv({ cls: "gdab-file-card-picture", attr: { "aria-hidden": "true" } });
   if (file.pictureUrl) {
-    picture.createEl("img", { attr: { src: file.pictureUrl, alt: "" } });
+    picture.createEl("img", { attr: { src: file.pictureUrl, alt: "", loading: "lazy" } });
   } else {
     picture.addClass(getDriveResultTypeClass(file));
     setIcon(picture, getDriveResultIcon(file));

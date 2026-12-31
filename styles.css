@@ -502,6 +502,57 @@ button.gdab-choice.is-primary:hover {
   overflow-y: auto;
 }
 
+/* "Move files from the whole vault to Drive" (src/moveVaultModal.ts). */
+.gdab-move-vault-modal {
+  --dialog-width: 600px;
+}
+
+.gdab-move-vault-total {
+  font-size: 28px;
+  font-weight: var(--font-bold);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.gdab-move-vault-total-of {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.gdab-move-vault-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 12px;
+}
+
+.gdab-move-vault-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+.gdab-move-vault-staying {
+  margin-top: 12px;
+  color: var(--text-muted);
+}
+
+.gdab-move-vault-staying > .gdab-move-files-list {
+  margin-top: 8px;
+  max-height: 28vh;
+}
+
+.gdab-move-vault-progress progress {
+  width: 100%;
+  margin: 8px 0;
+  accent-color: var(--interactive-accent);
+}
+
+.gdab-move-vault-progress + p {
+  margin-top: 16px;
+}
+
 .gdab-migrate-preview-buttons {
   display: flex;
   gap: 8px;

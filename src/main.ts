@@ -31,6 +31,10 @@ import { MY_DRIVE_ROOT, DrivePanelLocation } from "./drivePanelLocation";
 import { PanelDragModifierTracker } from "./panelDragModifierTracker";
 import { ACTIONS_LANGS, PREVIEW_LANGS } from "./codeBlockLang";
 import { InsertService } from "./insertService";
+import type { VaultFile } from "./vaultFiles";
+import { MoveVaultModal } from "./moveVaultModal";
+import { MoveServices, readRuns, undoLastMove, VaultMove } from "./vaultMove";
+import { ConfirmModal } from "./confirmModal";
 import { openMigrateNoteAttachmentsPreview } from "./migrateNoteAttachments";
 import { DEFAULT_SETTINGS, GoogleDriveAttachmentBridgeSettings, parseOAuthClientJson } from "./settings";
 import { GoogleDriveAttachmentBridgeSettingTab } from "./settingsTab";
@@ -65,6 +69,9 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
   // multi-file drop) share one folder-picker modal instead of each opening their own.
   private ensureDefaultUploadFolderPromise: Promise<string | null> | null = null;
   routing!: UploadRoutingService;
+  private fileOps!: DriveFileOpsService;
+  // The vault-wide move goes on while its window is closed, so the plugin holds it.
+  private vaultMove: VaultMove | null = null;
 
   onunload(): void {
     // Release preview blob URLs / cached data URLs so their byte buffers can be GC'd.
@@ -72,6 +79,7 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
     // Write out a pending debounced index persist so the on-disk Changes cursor stays current.
     this.index?.flushPendingPersist();
     this.routing?.dispose();
+    this.vaultMove?.stop();
   }
 
   async onload(): Promise<void> {
@@ -312,6 +320,20 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
         }
         openMigrateNoteAttachmentsPreview(this.app, this.dedup, this.upload, this.insert, this.settings, () => this.ensureDefaultUploadFolder(), this.routing);
         return true;
+      },
+    });
+
+    this.addCommand({
+      id: "move-vault-files-to-drive",
+      name: "Move files from the whole vault to Drive",
+      callback: () => this.openVaultMove(),
+    });
+
+    this.addCommand({
+      id: "undo-last-vault-move",
+      name: "Bring the last moved files back to the vault",
+      callback: () => {
+        void this.undoVaultMove();
       },
     });
 
@@ -562,14 +584,88 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
     );
   }
 
+  openVaultMove(): void {
+    if (this.promptConnectIfNeeded()) {
+      new MoveVaultModal(this.app, {
+        running: () => this.vaultMove,
+        start: (files, removeCopies, scannedAt) => this.startVaultMove(files, removeCopies, scannedAt),
+      }).open();
+    }
+  }
+
+  private get moveServices(): MoveServices {
+    return {
+      app: this.app,
+      dedup: this.dedup,
+      upload: this.upload,
+      routing: this.routing,
+      fileOps: this.fileOps,
+      logPath: `${this.manifest.dir ?? this.app.vault.configDir + "/plugins/drive-attachments"}/file-moves.json`,
+    };
+  }
+
+  private async startVaultMove(files: VaultFile[], removeCopies: boolean, scannedAt: number): Promise<VaultMove | null> {
+    const folderId = await this.ensureDefaultUploadFolder();
+    if (folderId === null || (this.vaultMove && !this.vaultMove.finished)) {
+      return this.vaultMove;
+    }
+    const move = new VaultMove(this.moveServices, files, folderId, removeCopies, scannedAt);
+    this.vaultMove = move;
+    const status = this.addStatusBarItem();
+    status.addClass("mod-clickable");
+    status.setAttribute("aria-label", "Show the move to Drive");
+    status.addEventListener("click", () => this.openVaultMove());
+    const show = (): void => status.setText(`Moving to Drive: ${move.results.length} of ${files.length}`);
+    show();
+    const timer = window.setInterval(show, 500);
+    void move.run().finally(() => {
+      window.clearInterval(timer);
+      status.remove();
+      // With the window open its summary says it all.
+      if (!move.onChange) {
+        new Notice("The move to Drive has finished. Run the command again to see the result.", 8000);
+      }
+    });
+    return move;
+  }
+
+  private async undoVaultMove(): Promise<void> {
+    if (this.vaultMove && !this.vaultMove.finished) {
+      new Notice("Files are still being moved. Stop the move first.");
+      return;
+    }
+    if (!this.promptConnectIfNeeded()) {
+      return;
+    }
+    const run = (await readRuns(this.moveServices)).pop();
+    if (!run) {
+      new Notice("There is no move to undo.");
+      return;
+    }
+    const count = run.files.length;
+    new ConfirmModal(this.app, {
+      title: "Bring the files back to your vault?",
+      text:
+        `On ${new Date(run.date).toLocaleString()} you moved ${count === 1 ? "1 file" : `${count} files`} to Drive. ` +
+        "They are downloaded to where they were, and your notes show them from the vault again. The files in Drive stay.",
+      action: "Bring back",
+      onConfirm: () => {
+        const notice = new Notice("Bringing files back…", 0);
+        void undoLastMove(this.moveServices, (done, total) => notice.setMessage(`Bringing files back: ${done} of ${total}`))
+          .catch((error) => new Notice(`Could not bring the files back: ${error instanceof Error ? error.message : String(error)}`))
+          .finally(() => notice.hide());
+      },
+    }).open();
+  }
+
   // "Organize uploads": sorts uploads into subfolders and, when opted in, follows property changes.
   private setUpUploadRouting(): void {
-    const fileOps = new DriveFileOpsService(this.auth);
+    this.fileOps = new DriveFileOpsService(this.auth);
     this.routing = new UploadRoutingService({
       folders: new DriveFolderService(
         new DriveFolderApiClient(this.auth, (name, parentId) => this.upload.createFolder(name, parentId)),
       ),
-      moveFile: (fileId, addParentId, removeParentId) => fileOps.moveFile(fileId, addParentId, removeParentId),
+      moveFile: (fileId, addParentId, removeParentId) => this.fileOps.moveFile(fileId, addParentId, removeParentId),
       getSettings: () => this.settings,
       saveSettings: () => this.saveSettings(),
       getFrontmatter: (notePath) => {
