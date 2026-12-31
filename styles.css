@@ -487,47 +487,19 @@ button.gdab-choice.is-primary:hover {
   opacity: 0.6;
 }
 
-/*
- * Local attachment migration preview (see src/migrateNoteAttachments.ts):
- * a dry-run-only table-like list. The later execution turn will reuse this surface before
- * upload/relink/delete work starts.
- */
-
-.gdab-migrate-preview-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 12px;
+/* "Move this note's files to Drive" (src/migrateNoteAttachments.ts). */
+.gdab-move-files-modal {
+  --dialog-width: 520px;
 }
 
-.gdab-migrate-preview-item {
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
-  padding: 10px;
-}
-
-.gdab-migrate-preview-name {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.gdab-migrate-preview-path {
+.gdab-move-files-explain {
+  margin-top: 0;
   color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
-  font-family: var(--font-monospace);
-  overflow-wrap: anywhere;
 }
 
-.gdab-migrate-preview-details {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 4px 12px;
-  margin-top: 8px;
-  font-size: var(--font-ui-smaller);
-}
-
-.gdab-migrate-preview-refs {
-  margin-top: 8px;
+.gdab-move-files-list {
+  max-height: 44vh;
+  overflow-y: auto;
 }
 
 .gdab-migrate-preview-buttons {

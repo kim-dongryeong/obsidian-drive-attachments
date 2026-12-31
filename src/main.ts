@@ -299,7 +299,7 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
 
     this.addCommand({
       id: "migrate-this-notes-attachments-to-drive",
-      name: "Migrate this note's attachments to Drive",
+      name: "Move this note's files to Drive",
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
         const canRun = file instanceof TFile && file.extension === "md";

@@ -2,7 +2,7 @@ import { App, ButtonComponent, Modal } from "obsidian";
 import { DriveDedupHit } from "./driveDedupService";
 import { DriveMetadataService } from "./driveMetadataService";
 import { formatBytes } from "./byteFormat";
-import { renderFileCard } from "./fileCard";
+import { pictureUrlOf, renderFileCard } from "./fileCard";
 
 export type DriveDedupAction = "use-existing" | "upload-anyway";
 
@@ -40,11 +40,10 @@ class DriveDedupModal extends Modal {
     // A hit means the contents are identical, so the picture of the local file is also the picture of
     // the one in Drive. The card names the Drive copy, because that is what the note would show.
     const cards = contentEl.createDiv({ cls: "gdab-file-cards" });
-    this.objectUrl = renderFileCard(cards, this.file, "", this.hit.item.name);
-    const detail = cards.querySelector<HTMLElement>(".gdab-file-card-detail");
-    if (detail) {
-      this.renderLocation(detail);
-    }
+    this.objectUrl = pictureUrlOf(this.file);
+    this.renderLocation(
+      renderFileCard(cards, { name: this.hit.item.name, mimeType: this.file.type, pictureUrl: this.objectUrl }, ""),
+    );
     contentEl.createEl("p", {
       cls: "gdab-dedup-explain",
       text: namesDiffer(this.hit.uploadingFileName, this.hit.item.name)

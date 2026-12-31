@@ -65,7 +65,7 @@ Not just uploads — a **full Google Drive file manager built into Obsidian.** B
 
 ![A file’s own note, with its Drive details filled in](docs/media/asset-note.png)
 
-**🧹 Already have a heavy vault?** One command moves your existing attachments to Drive and rewrites every link for you — and **nothing changes until you approve it**. You preview every change first, and local copies are only ever moved to your trash (recoverable), so your vault shrinks with nothing lost.
+**🧹 Already have a heavy vault?** Open a note and run **Move this note's files to Drive**. It shows you the files first, uploads them and updates the note. If you want, it then moves the copies in your vault to the trash, once Drive has confirmed each upload.
 
 ---
 

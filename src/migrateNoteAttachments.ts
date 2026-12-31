@@ -6,10 +6,12 @@ import {
   LinkCache,
   Modal,
   Notice,
+  Setting,
   ReferenceCache,
   TFile,
 } from "obsidian";
 import { formatBytes } from "./byteFormat";
+import { renderFileCard } from "./fileCard";
 import { PREVIEW_LANG } from "./codeBlockLang";
 import { computeMd5Hex, DriveDedupHit, DriveDedupService } from "./driveDedupService";
 import { DrivePickerItem } from "./driveTypes";
@@ -92,6 +94,8 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
   private readonly plans = new Map<string, MigrationUploadPlan>();
   private confirmButton: ButtonComponent | null = null;
   private executing = false;
+  // Starts at the setting; the dialog can change it for this run.
+  private deleteLocal: boolean;
 
   constructor(
     app: App,
@@ -109,44 +113,50 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
     private readonly routing: UploadRoutingService,
   ) {
     super(app);
+    this.deleteLocal = settings.deleteLocalAfterMigrate;
   }
 
   onOpen(): void {
     this.isClosed = false;
     const { contentEl } = this;
-    this.titleEl.setText("Migrate this note's attachments to Drive");
+    this.modalEl.addClass("gdab-move-files-modal");
+    this.titleEl.setText("Move this note's files to Drive");
     contentEl.empty();
 
-    contentEl.createEl("p", {
-      text: this.settings.deleteLocalAfterMigrate
-        ? `On Confirm: upload (or reuse by md5) each attachment, create its Drive-link note, rewrite this note's references (embeds become inline Drive previews), then ${describeLocalDelete(this.app)}. A file still referenced by other notes is kept.`
-        : "On Confirm: upload (or reuse by md5) each attachment, create its Drive-link note, and rewrite this note's references (embeds become inline Drive previews). Local files are kept — enable “Delete local file after migrating” in settings to slim the vault.",
-      cls: "setting-item-description",
-    });
-
     if (this.candidates.length === 0) {
-      contentEl.createDiv({
-        text: "No local binary attachments were found in this note.",
-        cls: "setting-item-description",
-      });
+      contentEl.createEl("p", { text: "Every file in this note is already outside your vault. There is nothing to move." });
       this.renderButtons(false);
       return;
     }
 
-    const summary = this.candidates.reduce(
-      (total, candidate) => total + candidate.references.length,
-      0,
-    );
-    contentEl.createDiv({
-      text: `${this.candidates.length} local attachment(s), ${summary} reference(s) in ${this.sourceFile.path}.`,
-      cls: "setting-item-description",
+    const bytes = this.candidates.reduce((total, candidate) => total + candidate.file.stat.size, 0);
+    contentEl.createEl("p", {
+      cls: "gdab-move-files-explain",
+      text:
+        `${this.candidates.length === 1 ? "1 file" : `${this.candidates.length} files`}, ${formatBytes(String(bytes))}. ` +
+        "They are uploaded to your Drive, and this note shows them from there. Each file also gets a small note with its Drive details.",
     });
 
-    const list = contentEl.createDiv({ cls: "gdab-migrate-preview-list" });
+    const list = contentEl.createDiv({ cls: ["gdab-file-cards", "gdab-move-files-list"] });
     const dedupTargets: Array<{ candidate: LocalAttachmentCandidate; el: HTMLElement }> = [];
     for (const candidate of this.candidates) {
-      dedupTargets.push({ candidate, el: this.renderCandidate(list, candidate) });
+      const mimeType = getLocalAttachmentMimeType(candidate.file);
+      const pictureUrl = mimeType.startsWith("image/") ? this.app.vault.getResourcePath(candidate.file) : null;
+      const el = renderFileCard(list, { name: candidate.file.name, mimeType, pictureUrl }, formatBytes(String(candidate.file.stat.size)));
+      dedupTargets.push({ candidate, el });
     }
+
+    const permanent = deletesPermanently(this.app);
+    new Setting(contentEl)
+      .setClass("gdab-always-choice")
+      .setName(permanent ? "Then delete the copies in my vault for good" : "Then move the copies in my vault to the trash")
+      .setDesc(
+        "Only after Drive confirms the upload, and only if no other note uses the file." +
+          (permanent ? " Your Obsidian setting “Deleted files” is set to delete permanently, so this can't be undone." : ""),
+      )
+      .addToggle((toggle) => toggle.setValue(this.deleteLocal).onChange((value) => {
+        this.deleteLocal = value;
+      }));
 
     this.renderButtons(true);
 
@@ -179,7 +189,7 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
       if (migratable) {
         this.confirmButton.setDisabled(false).setTooltip("");
       } else {
-        this.confirmButton.setDisabled(true).setTooltip("No attachment can be migrated (all checks failed).");
+        this.confirmButton.setDisabled(true).setTooltip("None of these files can be moved.");
       }
     }
   }
@@ -189,37 +199,9 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
     this.contentEl.empty();
   }
 
-  private renderCandidate(parent: HTMLElement, candidate: LocalAttachmentCandidate): HTMLElement {
-    const item = parent.createDiv({ cls: "gdab-migrate-preview-item" });
-    item.createDiv({ text: candidate.file.name, cls: "gdab-migrate-preview-name" });
-    item.createDiv({
-      text: candidate.file.path,
-      cls: "gdab-migrate-preview-path",
-    });
-
-    const details = item.createDiv({ cls: "gdab-migrate-preview-details" });
-    details.createDiv({ text: `Size: ${formatBytes(String(candidate.file.stat.size))}` });
-    const dedupEl = details.createDiv({ text: "Dedup: queued…" });
-    details.createDiv({ text: `Refs to rewrite: ${candidate.references.length} in ${this.sourceFile.basename}` });
-    details.createDiv({
-      text: this.settings.deleteLocalAfterMigrate
-        ? `Will delete: yes — ${describeLocalDelete(this.app)}, only after a fully successful migration`
-        : "Will delete: no — local file kept (delete setting off)",
-    });
-
-    const refs = item.createDiv({ cls: "gdab-migrate-preview-refs" });
-    for (const ref of candidate.references) {
-      refs.createDiv({
-        text: `${ref.kind === "embed" ? "Embed" : "Link"}: ${ref.original}`,
-        cls: "setting-item-description",
-      });
-    }
-
-    return dedupEl;
-  }
-
   private async renderDedupVerdict(candidate: LocalAttachmentCandidate, targetEl: HTMLElement): Promise<void> {
-    targetEl.setText("Dedup: checking…");
+    const size = formatBytes(String(candidate.file.stat.size));
+    targetEl.setText(`${size}, checking…`);
     try {
       const plan = await this.buildMigrationUploadPlan(candidate);
       this.plans.set(candidate.file.path, plan);
@@ -228,24 +210,24 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
         return;
       }
 
-      targetEl.setText(formatMigrationPlanVerdict(plan));
+      targetEl.setText(`${size}, ${describePlan(plan)}`);
     } catch (error) {
       if (this.isClosed) {
         return;
       }
 
       const detail = error instanceof Error ? error.message : String(error);
-      targetEl.setText(`Dedup: check failed (${detail})`);
+      targetEl.setText(`${size}, can't be moved: ${detail}`);
     }
   }
 
   private renderButtons(hasCandidates: boolean): void {
     const buttonRow = this.contentEl.createDiv({ cls: "gdab-migrate-preview-buttons" });
     const confirm = new ButtonComponent(buttonRow)
-      .setButtonText("Confirm")
+      .setButtonText("Move to Drive")
       .setCta()
       .setDisabled(true)
-      .setTooltip(hasCandidates ? "Checking attachments…" : "No local attachments to migrate.")
+      .setTooltip(hasCandidates ? "Checking the files…" : "Nothing to move.")
       .onClick(() => {
         void this.execute();
       });
@@ -273,15 +255,15 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
       return;
     }
     this.executing = true;
-    this.confirmButton?.setDisabled(true).setButtonText("Migrating…");
+    this.confirmButton?.setDisabled(true).setButtonText("Moving…");
 
     // Resolve (or let the user choose) the upload folder ONCE, before any candidate is touched — a
     // cancelled folder picker aborts the whole run rather than uploading some files and stalling on
     // others.
     if ((await this.ensureDefaultUploadFolder()) === null) {
-      new Notice("Migration cancelled — no upload folder chosen.");
+      new Notice("Nothing was moved, because no upload folder was chosen.");
       this.executing = false;
-      this.confirmButton?.setDisabled(false).setButtonText("Confirm");
+      this.confirmButton?.setDisabled(false).setButtonText("Move to Drive");
       return;
     }
 
@@ -314,7 +296,7 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
     const rewriteOk = rewriteError === null;
 
     // Gated deletion: setting ON, rewrite succeeded, and the file is not referenced by another note.
-    if (this.settings.deleteLocalAfterMigrate && rewriteOk) {
+    if (this.deleteLocal && rewriteOk) {
       for (const outcome of migrated) {
         if (!outcome.result.verified) {
           // Drive reported no md5 for the upload, so the stored bytes were never confirmed — keep
@@ -350,33 +332,29 @@ export class MigrateNoteAttachmentsPreviewModal extends Modal {
   private renderSummary(outcomes: MigrationOutcome[], rewriteOk: boolean, rewriteError: string | null): void {
     const { contentEl } = this;
     contentEl.empty();
-    this.titleEl.setText("Migration complete");
+    const moved = outcomes.filter(isMigrated).length;
+    const left = outcomes.length - moved;
+    this.titleEl.setText(moved === 0 ? "Nothing was moved" : left === 0 ? "Moved to Drive" : `Moved ${moved} of ${outcomes.length} files to Drive`);
 
-    const migratedCount = outcomes.filter(isMigrated).length;
-    const skippedCount = outcomes.length - migratedCount;
-    const trashedCount = outcomes.filter((o) => isMigrated(o) && o.deletion?.state === "trashed").length;
-
-    contentEl.createEl("p", {
-      text: `${migratedCount} migrated, ${skippedCount} skipped${this.settings.deleteLocalAfterMigrate ? `, ${trashedCount} local file(s) moved to trash` : ""}.`,
-      cls: "setting-item-description",
-    });
     if (!rewriteOk) {
-      contentEl.createDiv({
-        cls: "setting-item-description",
-        text: `References were NOT rewritten (${rewriteError ?? "unknown error"}). Uploads + Drive-link notes were created; your local files and links are unchanged, so nothing was deleted. Re-run to retry (md5 dedup prevents re-uploads).`,
+      contentEl.createEl("p", {
+        cls: "gdab-move-files-explain",
+        text: `The files are in Drive, but this note could not be updated: ${rewriteError ?? "unknown error"}. It still shows the copies in your vault, and nothing was deleted. Run the command again to finish; files already in Drive are not uploaded twice.`,
       });
     }
 
-    const list = contentEl.createDiv({ cls: "gdab-migrate-preview-list" });
+    const list = contentEl.createDiv({ cls: ["gdab-file-cards", "gdab-move-files-list"] });
     for (const outcome of outcomes) {
-      const row = list.createDiv({ cls: "gdab-migrate-preview-item" });
-      row.createDiv({ text: outcome.candidate.file.name, cls: "gdab-migrate-preview-name" });
-      row.createDiv({ text: summarizeOutcome(outcome, rewriteOk), cls: "gdab-migrate-preview-path" });
+      renderFileCard(
+        list,
+        { name: outcome.candidate.file.name, mimeType: getLocalAttachmentMimeType(outcome.candidate.file) },
+        summarizeOutcome(outcome),
+      );
     }
 
     const buttonRow = contentEl.createDiv({ cls: "gdab-migrate-preview-buttons" });
     new ButtonComponent(buttonRow)
-      .setButtonText("Close")
+      .setButtonText("Done")
       .setCta()
       .onClick(() => this.close());
   }
@@ -510,18 +488,14 @@ function isMigrated(outcome: MigrationOutcome): outcome is MigratedOutcome {
   return outcome.kind === "migrated";
 }
 
-// True if any note OTHER than `exceptNotePath` still references `file` — deleting it would break them,
-// so the migration keeps it. The active note's own references are excluded (they've just been rewritten).
 // `fileManager.trashFile` honors the user's Obsidian "Deleted files" setting, which can be
-// "Permanently delete" — promising "trash (recoverable)" would then be false for the plugin's most
-// destructive action. Read the real setting and say what will actually happen.
-function describeLocalDelete(app: App): string {
-  const option = (app.vault as unknown as { getConfig?: (key: string) => unknown }).getConfig?.("trashOption");
-  return option === "none"
-    ? "PERMANENTLY delete the local file (your Obsidian “Deleted files” setting is set to permanent deletion)"
-    : "move the local file to trash (recoverable)";
+// "Permanently delete". Promising the trash would then be false for the plugin's most destructive action.
+function deletesPermanently(app: App): boolean {
+  return (app.vault as unknown as { getConfig?: (key: string) => unknown }).getConfig?.("trashOption") === "none";
 }
 
+// True if any note OTHER than `exceptNotePath` still references `file` — deleting it would break them,
+// so the migration keeps it. The active note's own references are excluded (they've just been rewritten).
 function isReferencedByOtherNote(app: App, file: TFile, exceptNotePath: string): boolean {
   for (const [source, targets] of Object.entries(app.metadataCache.resolvedLinks)) {
     if (source !== exceptNotePath && targets[file.path]) {
@@ -545,30 +519,29 @@ function isReferencedBySourceFrontmatter(app: App, file: TFile, sourceFile: TFil
   return false;
 }
 
-function summarizeOutcome(outcome: MigrationOutcome, rewriteOk: boolean): string {
+function summarizeOutcome(outcome: MigrationOutcome): string {
   if (!isMigrated(outcome)) {
-    return outcome.kind === "skipped" ? `Skipped — ${outcome.detail}` : `Failed — ${outcome.detail}`;
+    return `Still in your vault: ${outcome.detail}`;
   }
+  const where = outcome.result.usedRootFallback
+    ? "In My Drive, because the upload folder can't be written to."
+    : outcome.result.source === "uploaded" ? "Uploaded." : "Was already in Drive.";
+  return `${where} ${describeLocalCopy(outcome.deletion)}`;
+}
 
-  const source = outcome.result.source === "uploaded" ? "uploaded" : "reused existing";
-  const rootFallback = outcome.result.usedRootFallback ? " (landed in Drive ROOT — the upload folder was not writable)" : "";
-  const relink = rewriteOk ? "refs rewritten" : "refs NOT rewritten";
-  let deletion = "";
-  switch (outcome.deletion?.state) {
+function describeLocalCopy(deletion: DeletionState | undefined): string {
+  switch (deletion?.state) {
     case "trashed":
-      deletion = "; local moved to trash";
-      break;
+      return "The copy in your vault was removed.";
     case "kept-referenced":
-      deletion = "; local kept (still referenced)";
-      break;
+      return "The copy in your vault stays, because something else uses it.";
     case "kept-unverified":
-      deletion = "; local kept (Drive did not confirm the stored bytes)";
-      break;
+      return "The copy in your vault stays, because Drive did not confirm the upload.";
     case "delete-failed":
-      deletion = `; delete failed (${outcome.deletion.detail})`;
-      break;
+      return `The copy in your vault could not be removed: ${deletion.detail ?? "unknown error"}`;
+    case undefined:
+      return "The copy in your vault stays.";
   }
-  return `${source}${rootFallback} → ${outcome.result.driveLinkNoteWikilink}; ${relink}${deletion}`;
 }
 
 // Pure planning step — NO file is touched here (deletion and the actual splice are later increments).
@@ -731,33 +704,15 @@ export function openMigrateNoteAttachmentsPreview(
   ).open();
 }
 
-function formatMigrationPlanVerdict(plan: MigrationUploadPlan): string {
-  if (plan.status === "blocked") {
-    return `Dedup: check failed (${plan.reason ?? "unknown error"})`;
+function describePlan(plan: MigrationUploadPlan): string {
+  if (plan.status === "blocked" || !plan.md5) {
+    return `can't be moved: ${plan.reason ?? "unknown error"}`;
   }
-
-  if (!plan.md5) {
-    return "Dedup: check failed (missing md5)";
-  }
-
   if (!plan.dedupHit) {
-    return `Dedup: new upload needed (md5 ${plan.md5})`;
+    return "will be uploaded";
   }
-
-  const path = plan.dedupHit.drivePath ? ` at ${plan.dedupHit.drivePath}` : "";
-  const assetNote = plan.dedupHit.assetNote ? `; note ${plan.dedupHit.assetNote.path}` : "";
-  return `Dedup: reuse existing ${formatDedupSource(plan.dedupHit.source)} "${plan.dedupHit.item.name}"${path}${assetNote} (md5 ${plan.dedupHit.matchedMd5})`;
-}
-
-function formatDedupSource(source: DriveDedupHit["source"]): string {
-  switch (source) {
-    case "vault-asset-note":
-      return "Drive-link note";
-    case "drive-index":
-      return "Drive index hit";
-    case "drive-name":
-      return "Drive name lookup hit";
-  }
+  const place = plan.dedupHit.drivePath ? ` in ${plan.dedupHit.drivePath}` : "";
+  return `already in your Drive${place}, no upload needed`;
 }
 
 function getLocalAttachmentMimeType(file: TFile): string {

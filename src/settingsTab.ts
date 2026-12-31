@@ -959,16 +959,14 @@ export class GoogleDriveAttachmentBridgeSettingTab extends PluginSettingTab {
           });
       });
 
-    new Setting(containerEl).setName("Vault slimming (migrate to Drive)").setHeading();
+    new Setting(containerEl).setName("Move files that are already in your vault").setHeading();
 
     new Setting(containerEl)
-      .setName("Delete local file after migrating")
+      .setName("Remove the copy in the vault afterwards")
       .setDesc(
-        "Off (recommended): migrating a note's attachments uploads them to Drive and relinks the " +
-          "note, but keeps the local files. On: after a file is fully migrated (uploaded, Drive-link " +
-          "note created, all references rewritten), move the local copy to the system/Obsidian trash " +
-          "— recoverable, never a hard delete. A file is never deleted on any failure, and you always " +
-          "confirm a per-file preview first.",
+        "The command “Move this note's files to Drive” uploads the files of the open note and shows you the list " +
+          "first. Turn this on to have the copies in your vault moved to the trash after Drive confirms each upload. " +
+          "You can also choose it each time in the list.",
       )
       .addToggle((toggle) => {
         toggle

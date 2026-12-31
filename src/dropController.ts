@@ -1,6 +1,6 @@
 import type { UploadRoutingService } from "./uploadRoutingService";
 import { App, Editor, EditorPosition, MarkdownFileInfo, MarkdownView, Modal, Notice, setIcon, Setting } from "obsidian";
-import { renderFileCard } from "./fileCard";
+import { pictureUrlOf, renderFileCard } from "./fileCard";
 import { askDriveDedupAction } from "./driveDedupModal";
 import { computeMd5HexFromSource, DriveDedupHit, DriveDedupService } from "./driveDedupService";
 import { DriveMetadataService } from "./driveMetadataService";
@@ -434,7 +434,8 @@ class AddFilesModal extends Modal {
 
     const list = contentEl.createDiv({ cls: "gdab-file-cards" });
     for (const file of this.files.slice(0, 3)) {
-      const url = renderFileCard(list, file, formatBytes(String(file.size)));
+      const url = pictureUrlOf(file);
+      renderFileCard(list, { name: file.name, mimeType: file.type, pictureUrl: url }, formatBytes(String(file.size)));
       if (url) {
         this.objectUrls.push(url);
       }
