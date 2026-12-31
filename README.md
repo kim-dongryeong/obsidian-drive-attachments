@@ -4,7 +4,9 @@
 
 Drop a file into a note and it uploads to **your own Google Drive**, leaving a clean, clickable link in its place — images, videos, and PDFs still preview right there in the note. Your vault stays light and quick to sync, and every file is one click away.
 
-![Drop a file into a note — it uploads to Google Drive and becomes a link](docs/media/hero.gif)
+![A photo and a video are dropped into a note, upload to Google Drive, and show in the note](docs/media/hero.gif)
+
+**[Try it on the website](https://kimdongryeong.kr/drive-attachments/)**, no install needed.
 
 <p align="center"><b><a href="obsidian://show-plugin?id=drive-attachments">Install in Obsidian →</a></b> &nbsp;·&nbsp; or search <b>“Drive Attachments”</b> in Community plugins</p>
 
