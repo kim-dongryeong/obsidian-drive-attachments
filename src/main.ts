@@ -51,6 +51,8 @@ interface AppWithSettings {
 export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
   settings: GoogleDriveAttachmentBridgeSettings = { ...DEFAULT_SETTINGS };
   auth!: DriveAuthService;
+  // Redrawn after a phone connects or disconnects, so the settings page shows the new state at once.
+  phoneSettingTab: PhoneSettingTab | null = null;
   picker!: DrivePickerService;
   metadata!: DriveMetadataService;
   index!: DriveIndexService;
@@ -629,7 +631,8 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
       this.forceRefreshDrivePreviews();
     });
     this.registerPreviewBlocks();
-    this.addSettingTab(new PhoneSettingTab(this.app, this));
+    this.phoneSettingTab = new PhoneSettingTab(this.app, this);
+    this.addSettingTab(this.phoneSettingTab);
     this.registerObsidianProtocolHandler(PHONE_CONNECT_ACTION, ({ connect }) => {
       const connection = connect ? decodeConnection(connect) : null;
       if (connection) {
@@ -648,12 +651,14 @@ export default class GoogleDriveAttachmentBridgePlugin extends Plugin {
     saveConnection(this.app, connection);
     this.applyPhoneConnection(connection);
     this.forceRefreshDrivePreviews();
+    this.phoneSettingTab?.display();
   }
 
   disconnectPhone(): void {
     saveConnection(this.app, null);
     this.applyPhoneConnection(null);
     this.forceRefreshDrivePreviews();
+    this.phoneSettingTab?.display();
   }
 
   // data.json may have come from a computer through sync. Its connection is encrypted for that computer.
