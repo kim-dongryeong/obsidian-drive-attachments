@@ -1,8 +1,10 @@
+<img src="docs/media/icon.png" alt="" width="96" height="96">
+
 # Drive Attachments
 
 ### Store your Obsidian attachments in Google Drive — keep your vault small and fast to sync.
 
-Drop a file into a note and it uploads to **your own Google Drive**, leaving a clean, clickable link in its place — images, videos, and PDFs still preview right there in the note. Your vault stays light and quick to sync, and every file is one click away.
+Drop a file into a note and it uploads to **your own Google Drive**, leaving a clean, clickable link in its place — images, videos, and PDFs still preview right there in the note. Your vault stays light and quick to sync, and every file is one click away. Works on Mac, Windows and Linux, and shows your files on **iPhone and Android** too.
 
 ![A photo and a video are dropped into a note, upload to Google Drive, and show in the note](docs/media/hero.gif)
 
@@ -12,7 +14,8 @@ Drop a file into a note and it uploads to **your own Google Drive**, leaving a c
 
 [![Release](https://img.shields.io/github/v/release/kim-dongryeong/obsidian-drive-attachments?label=version)](https://github.com/kim-dongryeong/obsidian-drive-attachments/releases)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
-![Desktop, with previews on phones](https://img.shields.io/badge/for-desktop%2C_previews_on_phones-lightgrey)
+![Mac, Windows and Linux](https://img.shields.io/badge/Mac%2C_Windows%2C_Linux-all_features-lightgrey)
+![iPhone and Android: view files](https://img.shields.io/badge/iPhone_and_Android-view_files-lightgrey)
 
 ---
 
@@ -35,6 +38,21 @@ Three ways to bring a Drive file into a note — **search** it, **drag** it in, 
 
 ---
 
+## Do it all without leaving your note
+
+![Searching, previewing a PDF, resizing, renaming, moving, copying and deleting a file](docs/media/do-it-all.gif)
+
+- **Search** your Drive and put a result in the note.
+- **Preview** photos, videos and sound, and scroll through PDFs, right in the note.
+- **Resize** a preview by dragging its corner. The note remembers the size.
+- **Rename** or **move** a file. The note still shows it.
+- **Copy** a file to another folder.
+- **Delete** a file. It goes to the trash in your Drive, so you can restore it.
+
+This is the demo from the website. **[Try it yourself](https://kimdongryeong.kr/drive-attachments/#files)**.
+
+---
+
 ## Your whole Drive, right in the sidebar
 
 Not just uploads — a **full Google Drive file manager built into Obsidian.** Browse My Drive and shared drives, open folders, and see your files without ever leaving your notes.
@@ -45,7 +63,7 @@ Not just uploads — a **full Google Drive file manager built into Obsidian.** B
 
 ![Search and filter your Drive from the sidebar](docs/media/panel-search.gif)
 
-**Organize and clean up, right there.** Rename, move, color-code, star, download — and delete files or folders you no longer need.
+**Organize and clean up, right there.** Rename, move, copy, color-code, star, download — and delete files or folders you no longer need.
 
 ![Rename, move, and delete files from the sidebar](docs/media/panel-organize.gif)
 
@@ -57,7 +75,7 @@ Not just uploads — a **full Google Drive file manager built into Obsidian.** B
 
 ![Search Drive and drop in a live PDF preview](docs/media/search-modal.gif)
 
-**♻️ No accidental duplicates.** Drop the same file twice and it simply reuses the one already in your Drive.
+**♻️ Same file, new name? It can tell.** Every file has a fingerprint made from its contents, called a hash. When you drop a file that is already in your Drive, even under another name, the plugin offers to use that one instead of uploading it again.
 
 **🗑️ Delete right from the note.** Done with a file? Remove it — from your note and your Drive — without leaving Obsidian.
 
@@ -69,7 +87,7 @@ Not just uploads — a **full Google Drive file manager built into Obsidian.** B
 
 **🧹 Already have a heavy vault?** Run **Move files from the whole vault to Drive**. It lists the large files your notes use, biggest first, and you choose which ones go. Each file is uploaded and checked, your notes are updated, and only then does the copy in your vault go to the trash. Files used somewhere the plugin can't update, such as a canvas, stay where they are. Changed your mind? **Bring the last moved files back to the vault** undoes it. For a single note, there is **Move this note's files to Drive**.
 
-**📱 See them on your phone too.** Pictures, videos, sound and PDFs from your Drive show in your notes on your phone. In the settings on your computer, click **Connect my phone** and point your phone's camera at the code. Adding files is still done on the computer.
+**📱 On iPhone and Android too.** Pictures, videos, sound and PDFs from your Drive show in your notes on your phone. Install the plugin there as well. Then, in the plugin settings on your computer, click **Connect my phone** and point your phone's camera at the code. Adding files is still done on the computer.
 
 ---
 

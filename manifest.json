@@ -1,7 +1,7 @@
 {
 	"id": "drive-attachments",
 	"name": "Drive Attachments",
-	"version": "0.77.0",
+	"version": "0.77.1",
 	"minAppVersion": "1.8.7",
 	"description": "Drop photos, videos and PDFs into a note and they go to your own Google Drive. The note keeps a small link with a preview, so your vault stays light.",
 	"author": "Kim Dongryeong",

@@ -1,6 +1,6 @@
 {
   "name": "drive-attachments",
-  "version": "0.77.0",
+  "version": "0.77.1",
   "description": "Drop photos, videos and PDFs into a note and they go to your own Google Drive. The note keeps a small link with a preview, so your vault stays light.",
   "main": "main.js",
   "scripts": {
